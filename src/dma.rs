@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-// This file transcribes the reference's vdc/dma.py of the clean rewrite of 2026-11-19
+// This file transcribes the reference's dma.py of the clean rewrite of 2026-11-19
 // (pcengine-python 3318027; docs/restart.md here), written without the withdrawn code or any GPL
 // source.
 //! The VDC's two DMAs and burst mode: VRAM -> VRAM, and VRAM -> sprite attribute table
-//! (`vdc/dma.py`).
+//! (`dma.py`).
 //!
 //! [hw: pcetech 5.4; mfr: Hudson HuC6270 manual DCR/SOUR/DESR/LENR/DVSSR]
 //!
@@ -33,17 +33,17 @@
 //! While either runs, CPU VRAM accesses wait (BSY).
 //!
 //! Rust: the reference's `DmaEngine` holds its chip; here it is the state (`Vdc::dma`) and its
-//! methods are an `impl Vdc` block with a `dma_` prefix (vdc/mod.rs).
+//! methods are an `impl Vdc` block with a `dma_` prefix (lib.rs).
 
 use serde::{Deserialize, Serialize};
 
-use crate::machine::LINE_CLOCKS;
-use crate::vdc::chip::Vdc;
-use crate::vdc::regs as r;
-use crate::vdc::sequencer::VPhase;
+use crate::chip::Vdc;
+use crate::regs as r;
+use crate::sequencer::VPhase;
 
-/// [hw: pcetech 5.4] done four lines after the last display line
-pub const SAT_CLOCKS: i64 = 3 * LINE_CLOCKS;
+/// [hw: pcetech 5.4] done four lines after the last display line: three lines of the board's
+/// sync generator (`Vdc::line_clocks`) after the vertical blanking begins
+pub const SAT_LINES: i64 = 3;
 /// [mfr: MWR VM] dots per VRAM access by access-width mode
 pub const ACCESS_DOTS: [i64; 4] = [1, 2, 2, 4];
 
@@ -156,7 +156,7 @@ impl Vdc {
                 0
             };
         }
-        self.dma.sat_end = Some(now + SAT_CLOCKS);
+        self.dma.sat_end = Some(now + SAT_LINES * self.line_clocks);
     }
 
     // -- running ----------------------------------------------------------------------------------

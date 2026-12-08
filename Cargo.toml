@@ -1,0 +1,22 @@
+[package]
+name = "huc6270-rust"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "The Hudson HuC6270 video display controller in Rust, transcribed from, and proven equivalent to, huc6270-python"
+license = "MIT"
+repository = "https://github.com/alewman/huc6270-rust"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "huc6270"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+debug = 1

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The background layer: one line of 9-bit pixels from the BAT and the character generator
-//! (`vdc/background.py`).
+//! (`background.py`).
 //!
 //! [hw: pcetech 5.2; mfr: Hudson HuC6270 manual] Tiles are 8x8, 4 bits per pixel, planar: 16 words
 //! per tile, word `y` holds bitplanes 0 (low byte) and 1 (high byte) of line `y`, word `y + 8`
@@ -9,7 +9,7 @@
 //! 0 here (U23).
 //!
 //! The line is drawn in one go when the display width begins, from the scroll offsets taken then
-//! (vdc/sequencer.rs; U3, provisional); a VRAM change during the line shows on the next one.
+//! (sequencer.rs; U3, provisional); a VRAM change during the line shows on the next one.
 //!
 //! Differences forced by Rust: none in behaviour. The reference's per-instance decode cache (a
 //! dict that only saves PyPy time) is not carried over; the eight pixels are decoded each time.

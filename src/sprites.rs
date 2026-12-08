@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Sprites: the line scan of the sprite attribute table, and the drawing of the line's sprites
-//! (`vdc/sprites.py`).
+//! (`sprites.py`).
 //!
 //! [hw: pcetech 5.3; mfr: Hudson HuC6270 manual] The 64-entry table (SAT, filled only by the VRAM ->
 //! SAT DMA) holds, per sprite: Y (10 bits, the first visible line is 64), X (10 bits, 32 is the
@@ -19,7 +19,7 @@
 //!
 //! The scan runs, and reads the pattern words, at the line step before the line is drawn (the
 //! blanking in which the manual says the patterns are fetched); how many entries are searched and
-//! fetched follows the manual's table (2.4.1 (6), in vdc/chip.rs `fetch_sprites`). Provisional (U3).
+//! fetched follows the manual's table (2.4.1 (6), in chip.rs `fetch_sprites`). Provisional (U3).
 
 use serde::{Deserialize, Serialize};
 

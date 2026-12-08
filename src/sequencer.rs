@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Behaviour informed by MAME's src/devices/video/huc6270.cpp and huc6260.cpp, BSD-3-Clause,
 // copyright Wilbert Pol (notice in NOTICE.md): read by the reference, not transcribed. This file
-// transcribes the reference's vdc/sequencer.py of the clean rewrite of 2026-11-19 (pcengine-python
+// transcribes the reference's sequencer.py of the clean rewrite of 2026-11-19 (pcengine-python
 // 3318027; docs/restart.md here), written without the withdrawn module or any GPL source.
 //! The HuC6270's line machine: the horizontal and vertical periods on the board's master clock
-//! (`vdc/sequencer.py`).
+//! (`sequencer.py`).
 //!
 //! Sources, in the order they decide a question:
 //!     [mfr] Hudson, HuC6270 CMOS Video Display Controller Manual: registers HSR, HDR, VPR, VDW, VCR,
@@ -17,13 +17,15 @@
 //! **The line** (the board's frame: a line starts when the VCE's horizontal sync falls):
 //!
 //! ```text
-//!     0 ........ HSYNC_CLOCKS ......... display start .......... display end ........ 1365
+//!     0 ........ hsync_clocks ......... display start .......... display end .... line_clocks
 //!     |  sync    | HDS+1 characters       | HDW+1 characters       | HDE+1, HSW+1 ...  |
 //! ```
 //!
 //! - The VCE drives /HSYN and /VSYN [doc: wiki VDC pinout, "the VDC synchronizes its video output"];
-//!   the sync is low for the first `HSYNC_CLOCKS` = 237 master clocks of a line [emu: MAME
-//!   huc6260.cpp "HSync is low for 237 and high for 1128 master cycles"].
+//!   the sync is low for the first `hsync_clocks` master clocks of a line, and a line lasts
+//!   `line_clocks`: the board's values, given to `Vdc` (the PC Engine's VCE: 237 and 1365 [emu:
+//!   MAME huc6260.cpp "HSync is low for 237 and high for 1128 master cycles"]; chip.rs's
+//!   defaults).
 //! - **Line step**, at the end of the sync (the sync's rising edge) [emu: MAME: the VDC's line
 //!   begins there; mfr: HDS is counted "from the rising edge of a horizontal sync signal"]: the
 //!   vertical period counts one line, the raster counter and the vertical scroll counter count one,
@@ -40,7 +42,7 @@
 //!   and After Burner II at frame 300 against Mesen2 b9fa69d and Beetle PCE b96c11e) gives both
 //!   referees' pictures with the scroll taken 12 or 16 dots early, not 0, 8, 24 or 40: FITTED,
 //!   emulator tier, provisional; the reason offered (the first character's fetch precedes its
-//!   pixels) is a HYPOTHESIS. The line is drawn at the display start (vdc/chip.rs `render_line`).
+//!   pixels) is a HYPOTHESIS. The line is drawn at the display start (chip.rs `render_line`).
 //! - **Raster compare** as the sync falls, against the counter as the previous line's step left
 //!   it [emu: MAME compares at the falling edge]. The counter is set to $40 at the step of the line
 //!   before the display period [mfr: RCR "set to '64' at the previous scanning line of start timing
@@ -83,15 +85,14 @@
 //! the VDC free-runs on its own short frames until the first vertical sync arrives.
 //!
 //! Rust: the reference's `Sequencer` holds its chip; here it is the state (`Vdc::seq`) and its
-//! methods are an `impl Vdc` block with a `seq_` prefix (vdc/mod.rs). Event names are an enum,
+//! methods are an `impl Vdc` block with a `seq_` prefix (lib.rs). Event names are an enum,
 //! `Event`, not strings; the queue is a vector kept sorted by (time, order) as the reference's
 //! list of tuples is (the order is unique, so the name is never compared).
 
 use serde::{Deserialize, Serialize};
 
-use crate::machine::{HSYNC_CLOCKS, LINE_CLOCKS};
-use crate::vdc::chip::Vdc;
-use crate::vdc::regs as r;
+use crate::chip::Vdc;
+use crate::regs as r;
 
 /// [mfr: Fig. 2-2-1] the horizontal fields count characters of 8 dots
 pub const CHARACTER_DOTS: i64 = 8;
@@ -248,7 +249,7 @@ impl Vdc {
         } else {
             self.raster_test(self.seq.rcr_compared); // [emu: MAME] as the sync falls
         }
-        let step_at = mclk + HSYNC_CLOCKS;
+        let step_at = mclk + self.hsync_clocks;
         self.seq.schedule(step_at, Event::Step);
         // The vertical blanking of the line after the display period (or the line after a cut).
         if self.seq.vblank_owed || (self.seq.vphase == VPhase::Vdw && self.seq.lines_left == 0) {
@@ -300,7 +301,7 @@ impl Vdc {
             }
         }
         let start = now + (self.regs.hds() + 1) * CHARACTER_DOTS * self.seq.divider;
-        if start < self.seq.origin + LINE_CLOCKS + HSYNC_CLOCKS {
+        if start < self.seq.origin + self.line_clocks + self.hsync_clocks {
             let latch = now.max(start - SCROLL_LATCH_DOTS * self.seq.divider);
             self.seq.schedule(latch, Event::Latch);
             self.seq.schedule(start, Event::Display);
@@ -349,7 +350,8 @@ impl Vdc {
         self.seq.active_start = now;
         // [mfr: HDR "N-1"]
         let width = (self.regs.hdw() + 1) * CHARACTER_DOTS * self.seq.divider;
-        self.seq.active_end = (now + width).min(self.seq.origin + LINE_CLOCKS + HSYNC_CLOCKS);
+        self.seq.active_end =
+            (now + width).min(self.seq.origin + self.line_clocks + self.hsync_clocks);
         // [mfr: CR SB/BB "valid from the next horizontal display"]
         self.seq.cr_cache = self.regs.cr();
         self.render_line();

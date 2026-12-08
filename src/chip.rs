@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The HuC6270 VDC as the CPU sees it: the bus port, VRAM access, status, IRQ1 (`vdc/chip.py`).
+//! The HuC6270 VDC as the CPU sees it: the bus port, VRAM access, status, IRQ1 (`chip.py`).
 //!
 //! Milestone 1 scope (the reference's docs/handoff-brief.md): timing, status/IRQ and the VRAM port
 //! with no tiles. Background and DMA are M2, sprites M3. The registers they will use are stored
@@ -28,16 +28,61 @@
 //! The `hold` callable is an accumulator (`take_hold`).
 use serde::{Deserialize, Serialize};
 
-use crate::machine::{py_floordiv, HSYNC_CLOCKS};
-use crate::mt::PythonRandom;
-use crate::vdc::dma::DmaEngine;
-use crate::vdc::regs as r;
-use crate::vdc::sequencer::{Event, Sequencer, VPhase};
-use crate::vdc::sprites::SPRITE_LIMIT;
-use crate::vdc::{background, sprites};
+use crate::dma::DmaEngine;
+use crate::regs as r;
+use crate::sequencer::{Event, Sequencer, VPhase};
+use crate::sprites::SPRITE_LIMIT;
+use crate::{background, py_floordiv, sprites, RandomBits};
 
 /// [hw: pcetech 5] 64 KiB; the upper half of the 128 KiB space mirrors it
 pub const VRAM_WORDS: usize = 0x8000;
+
+/// The line geometry of the PC Engine's sync generator, the defaults of `line_clocks` and
+/// `hsync_clocks`. They are the board's values, not the chip's (the VCE drives /HSYN and /VSYN
+/// [doc: PCEdev wiki, VDC pinout]); the evidence is pcengine-python's machine.py: [emu: MAME
+/// huc6260.cpp (BSD-3-Clause, Wilbert Pol) "A full line lasts 1365 master cycles", "HSync is low
+/// for 237 and high for 1128 master cycles"; doc: PCEdev wiki "Timing"]. Emulator tier for the
+/// sync's width (U19 there). pcfx-python reads the same two values for the HuC6261 (OBSERVED: MAME).
+pub const LINE_CLOCKS: i64 = 1365;
+pub const HSYNC_CLOCKS: i64 = 237;
+
+/// DISP (pin 27 [doc: PC-FX_Info, HuC6270-Pinout.png]) in a raw pixel (`raw_pixels`): set on the
+/// dots of the display width of a display line. Bits 7-0 are VD7-VD0 and bit 8 SP8G, as in every
+/// row.
+pub const DISP: u16 = 0x200;
+
+/// What a board supplies besides the wiring (the reference's keyword arguments `line_clocks`,
+/// `hsync_clocks`, `port_width`, `raw_pixels`); `Default` is the PC Engine's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VdcOptions {
+    pub line_clocks: i64,
+    pub hsync_clocks: i64,
+    pub port_width: u8,
+    pub raw_pixels: bool,
+}
+
+impl Default for VdcOptions {
+    fn default() -> VdcOptions {
+        VdcOptions {
+            line_clocks: LINE_CLOCKS,
+            hsync_clocks: HSYNC_CLOCKS,
+            port_width: 8,
+            raw_pixels: false,
+        }
+    }
+}
+
+fn default_line_clocks() -> i64 {
+    LINE_CLOCKS
+}
+
+fn default_hsync_clocks() -> i64 {
+    HSYNC_CLOCKS
+}
+
+fn default_port_width() -> u8 {
+    8
+}
 
 /// [hw: pcetech 5.1 register $09] CPU slots within the 8-dot cycle, by VRAM access mode
 /// (MWR D1-D0): mode 0 "CPU BAT CPU ??? CPU CG0 CPU CG1", modes 1 and 2 "BAT CPU CG0 CG1" over
@@ -46,6 +91,22 @@ pub const CPU_SLOTS: [&[i64]; 4] = [&[0, 2, 4, 6], &[2], &[2], &[]];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vdc {
+    /// The board's sync generator: master clocks per line, and the width of the horizontal sync
+    /// at the start of each line (`LINE_CLOCKS`, `HSYNC_CLOCKS`: the PC Engine's values).
+    /// Configuration, not state (Rust: not in a save state, so the PC Engine's states keep their
+    /// bytes; a board keeps its own across a load, as with `serve`).
+    #[serde(skip, default = "default_line_clocks")]
+    pub line_clocks: i64,
+    #[serde(skip, default = "default_hsync_clocks")]
+    pub hsync_clocks: i64,
+    /// The 8/16 pin [doc: PC-FX_Info, HuC6270-Pinout.png, pin 22]: 8 = byte ports (`read`,
+    /// `write`, the PC Engine), 16 = word ports (`read16`, `write16`, the PC-FX).
+    #[serde(skip, default = "default_port_width")]
+    pub port_width: u8,
+    /// `pixel_row` with the DISP pin as bit 9 (the PC-FX's HuC6261 is given the pins); false (the
+    /// PC Engine) gives the nine bits VD0-VD7 + SP8G alone, as the VCE takes them.
+    #[serde(skip)]
+    pub raw_pixels: bool,
     pub regs: r::VdcRegisters,
     held: i64,
     pub vram: Vec<u16>,
@@ -59,7 +120,7 @@ pub struct Vdc {
     /// loaded from BYR when the display period starts and when BYR is written (either byte),
     /// and counts one at every line step, so a write during the display shows as BYR + 1 on
     /// the next line (the manual's words); both offsets are taken 16 dots before the display
-    /// start (vdc/sequencer.rs `SCROLL_LATCH_DOTS`, a closed-box fit).
+    /// start (sequencer.rs `SCROLL_LATCH_DOTS`, a closed-box fit).
     pub(crate) bg_y_counter: i64,
     /// the offsets the line being drawn was taken with
     pub(crate) bg_x_offset: i64,
@@ -83,12 +144,29 @@ pub struct Vdc {
 }
 
 impl Vdc {
-    /// The reference's defaults: `vblank_dots = Some(-16)`, `dma_resumes = true`.
+    /// The reference's defaults: `vblank_dots = Some(-16)`, `dma_resumes = true`; the board
+    /// options the PC Engine's (`with_options` for others).
     pub fn new(
-        power_on: Option<&mut PythonRandom>,
+        power_on: Option<&mut dyn RandomBits>,
         vblank_dots: Option<i64>,
         dma_resumes: bool,
     ) -> Vdc {
+        Vdc::with_options(power_on, vblank_dots, dma_resumes, VdcOptions::default())
+    }
+
+    /// `new` with the board's options (the reference's `line_clocks`, `hsync_clocks`,
+    /// `port_width`, `raw_pixels`).
+    pub fn with_options(
+        power_on: Option<&mut dyn RandomBits>,
+        vblank_dots: Option<i64>,
+        dma_resumes: bool,
+        options: VdcOptions,
+    ) -> Vdc {
+        assert!(
+            options.port_width == 8 || options.port_width == 16,
+            "port_width is the 8/16 pin: 8 or 16, not {}",
+            options.port_width
+        );
         // U7: zeros by default, random on request.
         let (vram, sat) = match power_on {
             None => (vec![0; VRAM_WORDS], vec![0; 256]),
@@ -101,6 +179,10 @@ impl Vdc {
             }
         };
         Vdc {
+            line_clocks: options.line_clocks,
+            hsync_clocks: options.hsync_clocks,
+            port_width: options.port_width,
+            raw_pixels: options.raw_pixels,
             regs: r::VdcRegisters::new(),
             held: 0,
             vram,
@@ -312,21 +394,24 @@ impl Vdc {
     /// The 9-bit pixels of this line, drawn as the display width begins (M2: background only;
     /// the sprites are M3). [hw: pcetech 5.2, 6] Backdrop (background colour 0, $000) inside the
     /// width if either layer is on, overscan (sprite colour 0, $100) otherwise and outside.
+    ///
+    /// The row is the `line_clocks` master clocks from the end of the horizontal sync, one entry
+    /// per dot. With `raw_pixels` the dots of the display width also carry DISP (bit 9).
     pub(crate) fn render_line(&mut self) {
         let seq = &self.seq;
-        let dots = (1365 / seq.divider) as usize;
+        let dots = py_floordiv(self.line_clocks, seq.divider) as usize;
         let row = vec![0x100u16; dots];
         if !seq.display_line {
             self.row = Some(row);
             return;
         }
-        let row_start = seq.origin + HSYNC_CLOCKS;
+        let row_start = seq.origin + self.hsync_clocks;
         let first = py_floordiv(seq.active_start - row_start, seq.divider);
         let width = py_floordiv(seq.active_end - seq.active_start, seq.divider);
         let cr = seq.cr_cache;
         let divider = seq.divider;
         // first <= dots: a display start past the row's end is never scheduled (the next line
-        // step restarts the horizontal periods first: vdc/sequencer.rs). first < 0: the display
+        // step restarts the horizontal periods first: sequencer.rs). first < 0: the display
         // started before the row (a small HDS puts it inside the sync); its columns before the
         // row are drawn into a pad and dropped, so the sprite engine still sees every display
         // column (collision included) and the row keeps its length. [choice: the row is what the
@@ -369,11 +454,22 @@ impl Vdc {
         if cr & 0x40 != 0 && !self.sprite_entries.is_empty() {
             hit = sprites::draw(&self.sprite_entries, end - start, &mut work, start_index);
         }
-        let row = if pad > 0 {
+        let mut row = if pad > 0 {
             work.split_off(pad as usize)
         } else {
             work
         };
+        if self.raw_pixels {
+            // The DISP pin over the display columns the row holds (the pad's are before it).
+            // [HYPOTHESIS: DISP is high exactly over the display width, read from the pin's name
+            // in PC-FX_Info's pinout; no timing diagram of it is known]
+            // (the reference's `range(max(first, 0), end - pad)`, empty when the width lies all
+            // in the pad)
+            let low = first.max(0);
+            for pixel in &mut row[low as usize..(end - pad).max(low) as usize] {
+                *pixel |= DISP;
+            }
+        }
         let mut collision = None;
         if let Some(hit) = hit {
             if self.regs.cr() & r::CR_COLLISION_IRQ != 0 {
@@ -511,6 +607,71 @@ impl Vdc {
         }
     }
 
+    // -- the 16-bit port (the 8/16 pin for 16-bit access: the PC-FX) -----------------------------
+
+    /// A 16-bit access, `port_width = 16`. Two ports, by the chip's A1 (`port & 2`): 0 the
+    /// status, 2 the data word. [doc: PC-FX_Info's HuC6270 pinout: D0-D15, A0-A1, 8/16; T15
+    /// "HuC6270": status read at 400h, data (R/W) at 404h, every register "(Half)"; T15: VRR
+    /// "reads the data from the address in 0x01 then increases it"]
+    ///
+    /// U21 (HYPOTHESIS, pcfx-python decision 8): a word access acts as the byte pair LSB then
+    /// MSB at the same time, so a VRR read takes the whole buffer and then (as the MSB read
+    /// does) advances MARR and asks for the next word; A0 is not decoded; the status reads in
+    /// bits 7-0 with bits 15-8 zero.
+    ///
+    /// Rust: with the board's wait wired (`serve`), an access that would wait stops before it
+    /// takes anything (`serve_wanted`, answering $FFFF) and is made again, as `read` does.
+    pub fn read16(&mut self, port: u32, mut mclk: i64) -> u16 {
+        assert!(
+            self.port_width == 16,
+            "read16 needs port_width=16 (the 8/16 pin wired for words)"
+        );
+        self.catch_up(mclk);
+        if port & 2 == 0 {
+            let value = self.status | if self.bsy() { r::BSY } else { 0 };
+            self.status &= !r::IRQ_BITS;
+            return value as u16;
+        }
+        if self.serve
+            && (self.pending_read.is_some() || (self.regs.select as usize == r::VRW && self.bsy()))
+        {
+            // one of the two `data_access` calls below would wait: the board serves it first
+            self.serve_wanted = true;
+            return 0xFFFF;
+        }
+        if self.pending_read.is_some() {
+            mclk = self.data_access(mclk); // as `read`: the CPU waits for the word
+        }
+        let value = self.regs.read_buffer;
+        if self.regs.select as usize == r::VRW {
+            mclk = self.data_access(mclk);
+            self.regs.value[r::MARR] = self.regs.value[r::MARR].wrapping_add(self.regs.increment());
+            self.pending_read = Some(self.regs.value[r::MARR]);
+            self.schedule_commit(mclk);
+        }
+        value
+    }
+
+    /// A 16-bit access, `port_width = 16`: port 0 (A1 low) selects the register, port 2 writes
+    /// the whole register. [doc: T15 "HuC6270": register select (W) at 400h, data at 404h; "0x12
+    /// ... Setting this starts the DMA transfer"; VWR "writes the data to the address in 0x00
+    /// then increases it"] U21 (HYPOTHESIS, pcfx-python decision 8): the word acts as the byte
+    /// pair LSB then MSB at the same time; the LSB of a pair never waits, so this is exact to the
+    /// pair. Rust: a stopped MSB (`serve_wanted`) makes the board repeat the whole word; the LSB
+    /// written again is the same byte, and no LSB that can be repeated has another effect.
+    pub fn write16(&mut self, port: u32, value: u16, mclk: i64) {
+        assert!(
+            self.port_width == 16,
+            "write16 needs port_width=16 (the 8/16 pin wired for words)"
+        );
+        if port & 2 == 0 {
+            self.write(0, (value & 0xFF) as u8, mclk);
+            return;
+        }
+        self.write(2, (value & 0xFF) as u8, mclk);
+        self.write(3, (value >> 8) as u8, mclk);
+    }
+
     // -- VRAM access timing -----------------------------------------------------------------------
 
     /// A second data-port access while one is pending holds the CPU until it commits; the
@@ -639,5 +800,28 @@ mod tests {
         assert_eq!(row.len(), 1365 / 4);
         assert!(row[0] == 0x000 && row[241] == 0x000); // display columns 14..255
         assert_eq!(row[242], 0x100); // overscan after the display
+    }
+
+    /// The reference's `tests/test_board_options.py`
+    /// `test_raw_pixels_of_a_display_started_before_the_row`.
+    #[test]
+    fn raw_pixels_of_a_display_started_before_the_row() {
+        let options = VdcOptions {
+            raw_pixels: true,
+            ..VdcOptions::default()
+        };
+        let mut vdc = Vdc::with_options(None, Some(-16), true, options);
+        let seq = &mut vdc.seq;
+        seq.divider = 4;
+        seq.origin = 0;
+        seq.display_line = true;
+        seq.cr_cache = 0;
+        seq.active_start = HSYNC_CLOCKS - 14 * 4;
+        seq.active_end = seq.active_start + 256 * 4;
+        vdc.render_line();
+        let row = vdc.row.as_ref().unwrap();
+        for (x, pixel) in row.iter().enumerate() {
+            assert_eq!(pixel & DISP != 0, x < 242, "dot {x}");
+        }
     }
 }
