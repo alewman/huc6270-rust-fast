@@ -1,11 +1,11 @@
 [package]
-name = "huc6270-rust"
+name = "huc6270-rust-fast"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "The Hudson HuC6270 video display controller in Rust, transcribed from, and proven equivalent to, huc6270-python"
+description = "huc6270-rust made faster without changing a cycle: the HuC6270 for pcengine-rust-fast and play-pce"
 license = "MIT"
-repository = "https://github.com/alewman/huc6270-rust"
+repository = "https://github.com/alewman/huc6270-rust-fast"
 readme = "README.md"
 publish = false
 

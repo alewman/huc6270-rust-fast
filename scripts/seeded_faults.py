@@ -61,6 +61,8 @@ FAULTS = [
     ("word read of VRR does not advance MARR", "chip.rs", "            self.regs.value[r::MARR] = self.regs.value[r::MARR].wrapping_add(self.regs.increment());\n            self.pending_read = Some(self.regs.value[r::MARR]);\n            self.schedule_commit(mclk);\n        }\n        value\n    }\n\n    /// A 16-bit access, `port_width = 16`: port 0", "            self.pending_read = Some(self.regs.value[r::MARR]);\n            self.schedule_commit(mclk);\n        }\n        value\n    }\n\n    /// A 16-bit access, `port_width = 16`: port 0"),
     ("word status read keeps the flags", "chip.rs", "            self.status &= !r::IRQ_BITS;\n            return value as u16;", "            return value as u16;"),
     ("DISP one dot late", "chip.rs", "            let low = first.max(0);", "            let low = first.max(0) + 1;"),
+    ("the fork: bitplane 1 spread one bit too far", "background.rs", "            | (SPREAD[(w0 >> 8) as usize] << 1)", "            | (SPREAD[(w0 >> 8) as usize] << 2)"),
+    ("the fork: the later of two events", "chip.rs", "        (Some(a), Some(b)) => Some(a.min(b)),", "        (Some(a), Some(b)) => Some(a.max(b)),"),
     ("DISP set without raw_pixels", "chip.rs", "        if self.raw_pixels {\n            // The DISP pin", "        if true {\n            // The DISP pin"),
 ]
 

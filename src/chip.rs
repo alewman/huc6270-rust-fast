@@ -143,6 +143,16 @@ pub struct Vdc {
     pub serve_wanted: bool,
 }
 
+/// The earlier of two optional times.
+#[inline]
+fn earlier(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
 impl Vdc {
     /// The reference's defaults: `vblank_dots = Some(-16)`, `dma_resumes = true`; the board
     /// options the PC Engine's (`with_options` for others).
@@ -211,6 +221,12 @@ impl Vdc {
         std::mem::take(&mut self.held)
     }
 
+    /// The fork: a hold is waiting for `take_hold`.
+    #[inline]
+    pub fn holding(&self) -> bool {
+        self.held != 0
+    }
+
     fn hold(&mut self, clocks: i64) {
         self.held += clocks;
     }
@@ -228,17 +244,17 @@ impl Vdc {
         self.pending_write.is_some() || self.pending_read.is_some()
     }
 
+    /// The fork: the earliest of the three by hand (the base board folds an array of options
+    /// through an iterator, which the compiler does not flatten).
+    #[inline]
     pub fn next_event(&self) -> Option<i64> {
-        [
-            self.seq_next_event(),
-            self.commit_event(),
+        earlier(
+            earlier(self.seq_next_event(), self.commit_event()),
             self.dma_next_event(),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
+        )
     }
 
+    #[inline]
     fn commit_event(&self) -> Option<i64> {
         if self.bsy() {
             Some(self.commit_at)
@@ -252,11 +268,7 @@ impl Vdc {
             let seq_t = self.seq_next_event();
             let dma_t = self.dma_next_event();
             let commit_t = self.commit_event();
-            let due = [seq_t, dma_t, commit_t]
-                .into_iter()
-                .flatten()
-                .filter(|&t| t <= mclk)
-                .min();
+            let due = earlier(earlier(seq_t, dma_t), commit_t).filter(|&t| t <= mclk);
             let Some(t) = due else {
                 self.dma_advance(mclk);
                 return;
@@ -425,37 +437,37 @@ impl Vdc {
             self.row = Some(row);
             return;
         }
-        let pixels = if cr & 0x80 != 0 {
-            background::row(
+        // The fork: drawn into the row itself (the base board draws the whole width apart and
+        // copies what fits). With a pad (rare) the row is reallocated as the padded work row.
+        let pad_len = pad as usize;
+        let mut work = if pad_len > 0 {
+            vec![0x100u16; dots + pad_len]
+        } else {
+            row
+        };
+        let (start_index, end_index) = (start as usize, end as usize);
+        let shown = &mut work[start_index..end_index];
+        if cr & 0x80 != 0 {
+            background::row_into(
                 &self.vram,
                 VRAM_WORDS,
                 self.mwr_cache | (self.regs.mwr() & 0x80), // [mfr: MWR CM "with the next line"]
                 self.bg_x_offset,
                 self.bg_y_offset,
-                width,
-            )
+                shown,
+            );
         } else {
             // sprites only, or neither layer inside a non-burst display period: the backdrop.
             // [emu: Mednafen, Mesen2 and Beetle all show colour 0 of the background palette when
             // both layers are off (Space Harrier's last 12 lines); pcetech 5.2 says overscan: C30]
-            vec![0x000; width as usize]
-        };
-        // The reference keeps `row` itself when there is no pad; a padded copy otherwise.
-        let mut work = if pad > 0 {
-            let mut work = vec![0x100u16; pad as usize];
-            work.extend_from_slice(&row);
-            work
-        } else {
-            row
-        };
-        let (start_index, end_index) = (start as usize, end as usize);
-        work[start_index..end_index].copy_from_slice(&pixels[..end_index - start_index]);
+            shown.fill(0x000);
+        }
         let mut hit = None;
         if cr & 0x40 != 0 && !self.sprite_entries.is_empty() {
             hit = sprites::draw(&self.sprite_entries, end - start, &mut work, start_index);
         }
-        let mut row = if pad > 0 {
-            work.split_off(pad as usize)
+        let mut row = if pad_len > 0 {
+            work.split_off(pad_len)
         } else {
             work
         };
@@ -765,6 +777,15 @@ impl Vdc {
 
     pub fn vphase(&self) -> VPhase {
         self.seq.vphase
+    }
+
+    /// The fork: `pixel_row` without the copy, where the line was drawn at this width.
+    #[inline]
+    pub fn drawn_row(&self, dots: usize) -> Option<&[u16]> {
+        match &self.row {
+            Some(row) if row.len() == dots => Some(row),
+            _ => None,
+        }
     }
 
     /// The 9-bit VDC output for the line that just ran (drawn by `render_line`).

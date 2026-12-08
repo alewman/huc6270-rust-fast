@@ -1,14 +1,17 @@
 <!-- SPDX-License-Identifier: MIT -->
-# huc6270-rust
+# huc6270-rust-fast
 
-> **Lineage:** huc6270-python → **huc6270-rust** → huc6270-rust-fast · pinned by pcengine-rust
-> (and through it supergrafx-rust, pcenginecd-rust) · fixes start in huc6270-python and flow down
+> **Lineage:** huc6270-python → huc6270-rust → **huc6270-rust-fast** · pinned by
+> pcengine-rust-fast (and through it play-pce) · fixes start in huc6270-python and flow down
 > by merges · [family charter](https://github.com/alewman/emulator-lineage/blob/main/docs/charter.md)
 
-Hudson's **HuC6270** video display controller in Rust (crate `huc6270`): a line-by-line
-transcription of huc6270-python, tier `x-rust`. It was pcengine-rust's `src/vdc/` until
-2026-12-07, when the reference chip became its own core because a second board (the PC-FX) needs
-it; it moved here with its history, behaviour unchanged.
+huc6270-rust's speed fork, tier `x-rust-fast` (crate `huc6270`, the same API plus `holding` and
+`drawn_row` for the fast board): a fork of huc6270-rust (remote `upstream`) carrying the VDC
+changes pcengine-rust-fast had kept in its own `src/vdc/` (the background drawn a bitplane byte
+at a time from a table, straight into the row; the next event folded by hand; the row lent
+without a copy). They were measured and kept there (pcengine-rust-fast docs/status.md and
+not-kept.md); this repository makes no speed claim of its own. Created 2026-12-07 when the VDC
+left the boards for its own core.
 
 ```rust
 use huc6270::{Vdc, VdcOptions};

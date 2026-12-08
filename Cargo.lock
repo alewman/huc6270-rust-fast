@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "huc6270-rust"
+name = "huc6270-rust-fast"
 version = "0.1.0"
 dependencies = [
  "serde",
