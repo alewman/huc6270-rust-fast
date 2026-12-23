@@ -116,15 +116,12 @@ pub struct Vdc {
     pub now: i64,
     pub seq: Sequencer,
     pub dma: DmaEngine,
-    /// The background's scroll [mfr: BXR, BYR; emu: MAME huc6270.cpp]: the vertical counter is
-    /// loaded from BYR when the display period starts and when BYR is written (either byte),
-    /// and counts one at every line step, so a write during the display shows as BYR + 1 on
-    /// the next line (the manual's words); both offsets are taken 16 dots before the display
-    /// start (sequencer.rs `SCROLL_LATCH_DOTS`, a closed-box fit).
-    pub(crate) bg_y_counter: i64,
-    /// the offsets the line being drawn was taken with
-    pub(crate) bg_x_offset: i64,
+    /// The background's scroll [mfr: BXR, BYR], taken once a line (`latch_scroll`).
+    pub(crate) bg_x_offset: i64, // the offsets the line being drawn was taken with
+    /// also the vertical scroll counter: it counts where it is taken
     pub(crate) bg_y_offset: i64,
+    /// since the scroll was last taken
+    pub(crate) byr_written: bool,
     /// MWR bits 6-0 as the last vertical blanking took them
     pub(crate) mwr_cache: u16,
     pub(crate) row: Option<Vec<u16>>,
@@ -201,9 +198,9 @@ impl Vdc {
             now: 0,
             seq: Sequencer::new(vblank_dots),
             dma: DmaEngine::new(dma_resumes),
-            bg_y_counter: 0,
             bg_x_offset: 0,
             bg_y_offset: 0,
+            byr_written: false,
             mwr_cache: 0,
             row: None,
             sprite_entries: Vec::new(),
@@ -311,24 +308,37 @@ impl Vdc {
         }
     }
 
-    /// The line step (the end of the horizontal sync): the vertical scroll counts a line.
+    /// The line step (the end of the horizontal sync).
     pub(crate) fn line_begins(&mut self) {
         self.row = None; // the last line's row has been taken; this line's is drawn anew
-        self.bg_y_counter = (self.bg_y_counter + 1) & 0x1FF;
     }
 
-    /// The first line of the display period: the vertical scroll starts again at BYR.
+    /// The first line of the display period.
     pub(crate) fn display_period_starts(&mut self) {
-        self.bg_y_counter = (self.regs.value[r::BYR] & 0x1FF) as i64;
         self.display_started();
     }
 
-    /// Shortly before the display start: the offsets this line is drawn with [mfr: BXR "valid
-    /// with the next scanning line"; BYR as counted]. BXR has 10 bits and BYR 9 [mfr: register
+    /// Once a line, before the display start (sequencer.rs `SCROLL_LATCH_DOTS`): the offsets
+    /// this line is drawn with. Across: BXR [mfr: "valid with the next scanning line"]. Down: BYR
+    /// on the display's first line; BYR + 1 after a write to either of its bytes [mfr: "valid
+    /// with the next scanning line (BYR+1)"]; else one more than the last line. The count and the
+    /// taking are one event, so no write can fall between them and lose its + 1 (OBSERVED on two
+    /// detectors: pcengine-python docs/raster-line.md). BXR has 10 bits and BYR 9 [mfr: register
     /// figures].
-    pub(crate) fn latch_scroll(&mut self) {
+    pub(crate) fn latch_scroll(&mut self, first_line: bool) {
+        let byr = self.regs.value[r::BYR] as i64;
         self.bg_x_offset = (self.regs.value[r::BXR] & 0x3FF) as i64;
-        self.bg_y_offset = self.bg_y_counter;
+        if first_line {
+            self.bg_y_offset = byr & 0x1FF;
+        } else {
+            let base = if self.byr_written {
+                byr
+            } else {
+                self.bg_y_offset
+            };
+            self.bg_y_offset = (base + 1) & 0x1FF;
+        }
+        self.byr_written = false;
     }
 
     /// The vertical blanking period begins: the VD flag, the MWR fields that change only now
@@ -601,8 +611,7 @@ impl Vdc {
         }
         self.regs.set_byte(register, value, msb);
         if register == r::BYR {
-            // [emu: MAME huc6270.cpp] either byte reloads the vertical scroll counter
-            self.bg_y_counter = (self.regs.value[r::BYR] & 0x1FF) as i64;
+            self.byr_written = true; // either byte: the next line takes BYR + 1
         } else if msb && register == r::MARR {
             if self.serve && self.bsy() {
                 // `data_access` would wait: the board serves it first (module notes)

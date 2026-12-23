@@ -32,7 +32,11 @@ FAULTS = [
     ("writes to the mirrored half land in VRAM", "chip.rs", "            if (address as usize) < VRAM_WORDS {\n                // [hw] writes to the mirrored half are ignored", "            if true {\n                let address = address & 0x7FFF;"),
     ("increment table wrong", "regs.rs", "pub const INCREMENTS: [u16; 4] = [1, 32, 64, 128];", "pub const INCREMENTS: [u16; 4] = [1, 32, 64, 64];"),
     ("CPU slots every other dot shifted", "chip.rs", "pub const CPU_SLOTS: [&[i64]; 4] = [&[0, 2, 4, 6], &[2], &[2], &[]];", "pub const CPU_SLOTS: [&[i64]; 4] = [&[1, 3, 5, 7], &[2], &[2], &[]];"),
-    ("BYR write does not reload the counter", "chip.rs", "            // [emu: MAME huc6270.cpp] either byte reloads the vertical scroll counter\n            self.bg_y_counter = (self.regs.value[r::BYR] & 0x1FF) as i64;", "            // fault"),
+    ("BYR write does not reload the counter", "chip.rs", "            self.byr_written = true; // either byte: the next line takes BYR + 1", "            // fault"),
+    ("only BYR's high byte reloads the counter", "chip.rs", "            self.byr_written = true; // either byte: the next line takes BYR + 1", "            self.byr_written = self.byr_written || msb;"),
+    ("a BYR write shows without its + 1", "chip.rs", "            self.bg_y_offset = (base + 1) & 0x1FF;", "            self.bg_y_offset = (if self.byr_written { base } else { base + 1 }) & 0x1FF;"),
+    ("a BYR write reloads every line after it", "chip.rs", "        self.byr_written = false;\n", ""),
+    ("the first display line takes BYR + 1", "chip.rs", "            self.bg_y_offset = byr & 0x1FF;", "            self.bg_y_offset = (byr + 1) & 0x1FF;"),
     ("line step at the sync's fall", "sequencer.rs", "        let step_at = mclk + self.hsync_clocks;", "        let step_at = mclk;"),
     ("display start one character late", "sequencer.rs", "        let start = now + (self.regs.hds() + 1) * CHARACTER_DOTS * self.seq.divider;", "        let start = now + (self.regs.hds() + 2) * CHARACTER_DOTS * self.seq.divider;"),
     ("display one character narrower", "sequencer.rs", "        let width = (self.regs.hdw() + 1) * CHARACTER_DOTS * self.seq.divider;", "        let width = self.regs.hdw() * CHARACTER_DOTS * self.seq.divider;"),
@@ -64,6 +68,24 @@ FAULTS = [
     ("the fork: bitplane 1 spread one bit too far", "background.rs", "            | (SPREAD[(w0 >> 8) as usize] << 1)", "            | (SPREAD[(w0 >> 8) as usize] << 2)"),
     ("the fork: the later of two events", "chip.rs", "        (Some(a), Some(b)) => Some(a.min(b)),", "        (Some(a), Some(b)) => Some(a.max(b)),"),
     ("DISP set without raw_pixels", "chip.rs", "        if self.raw_pixels {\n            // The DISP pin", "        if true {\n            // The DISP pin"),
+    # the raster compare and the scroll's place (pcengine-python docs/raster-line.md)
+    ("the scroll taken one dot late", "sequencer.rs", "pub const SCROLL_LATCH_DOTS: i64 = 34;", "pub const SCROLL_LATCH_DOTS: i64 = 33;"),
+    ("the scroll's place in clocks, not dots", "sequencer.rs", "start - SCROLL_LATCH_DOTS * divider", "start - SCROLL_LATCH_DOTS * 4"),
+    ("the scroll never taken before the line step", "sequencer.rs", "mclk.max(start - SCROLL_LATCH_DOTS * divider)", "step_at.max(start - SCROLL_LATCH_DOTS * divider)"),
+    ("no scroll taken on a line whose display never starts", "sequencer.rs", "            self.seq.schedule(step_at, Event::Latch);", "            // fault"),
+    ("the first display line not seen before the step", "sequencer.rs", "        self.seq.vphase == VPhase::Vds && self.seq.lines_left <= 0", "        false"),
+    ("the first display line not seen after the step", "sequencer.rs", "            return self.seq.vphase == VPhase::Vdw && self.seq.display_count == 0;", "            return false;"),
+    ("the raster compare one dot late", "sequencer.rs", "pub const RASTER_COMPARE_DOTS: i64 = 15;", "pub const RASTER_COMPARE_DOTS: i64 = 14;"),
+    ("the raster compare in clocks, not dots", "sequencer.rs", "now + width - RASTER_COMPARE_DOTS * self.seq.divider", "now + width - RASTER_COMPARE_DOTS * 4"),
+    ("the raster compare tied to the sync, not to HDS", "sequencer.rs", "(now + width - RASTER_COMPARE_DOTS * self.seq.divider).max(now)", "(self.seq.origin + self.hsync_clocks + 96 + width - RASTER_COMPARE_DOTS * self.seq.divider).max(now)"),
+    ("the raster compare tied to a 256-dot width, not to HDW", "sequencer.rs", "(now + width - RASTER_COMPARE_DOTS * self.seq.divider).max(now)", "(now + 256 * self.seq.divider - RASTER_COMPARE_DOTS * self.seq.divider).max(now)"),
+    ("the raster compare as the sync falls", "sequencer.rs", "        self.seq.stepped = false;\n", "        self.seq.stepped = false;\n        if self.seq.compare_owed {\n            self.seq.drop_events(Event::Raster);\n            self.seq_compare();\n        }\n"),
+    ("no raster compare on a line whose display never starts", "sequencer.rs", "        if self.seq.compare_owed {\n            // the last line", "        if false {\n            // the last line"),
+    ("an overlong display compared twice", "sequencer.rs", "            self.seq.drop_events(Event::Raster);\n", ""),
+    ("CR's layer bits taken at the display start", "sequencer.rs", "        self.seq.active_start = now;\n", "        self.seq.active_start = now;\n        self.seq.cr_cache = self.regs.cr();\n"),
+    # item 8: the next event, which the board's horizon and wait skip use to park the CPU until a
+    # raster interrupt, must not drop the raster event
+    ("the next event forgets the sequence's raster", "sequencer.rs", "        self.events.first().map(|e| e.0)", "        self.events.iter().find(|e| e.2 != Event::Raster).map(|e| e.0)"),
 ]
 
 EQUIVALENT: dict[str, str] = {}

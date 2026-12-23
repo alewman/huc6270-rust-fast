@@ -28,32 +28,31 @@
 //!   defaults).
 //! - **Line step**, at the end of the sync (the sync's rising edge) [emu: MAME: the VDC's line
 //!   begins there; mfr: HDS is counted "from the rising edge of a horizontal sync signal"]: the
-//!   vertical period counts one line, the raster counter and the vertical scroll counter count one,
-//!   and on a display line the sprites of this line are fetched (2.4.1 (6): fetched during the
-//!   horizontal blanking that precedes the line's display).
+//!   vertical period counts one line, the raster counter counts one, and on a display line the
+//!   sprites of this line are fetched (2.4.1 (6): fetched during the horizontal blanking that
+//!   precedes the line's display).
 //! - **Display start** (HDS+1) characters of 8 dots after the line step [mfr: HSR, Fig. 2-2-1];
 //!   each field is read at the start of its own period [mfr: HSR/HDR "valid at the beginning of
 //!   each period"]. The display lasts HDW+1 characters, cut at the next line step if longer [emu:
-//!   MAME: the sync's end restarts the horizontal periods]. The scroll registers and CR's SB/BB are
-//!   taken before the display starts: CR's SB/BB at the display start [mfr: "valid from the next
-//!   horizontal display period"], BXR and the vertical scroll counter `SCROLL_LATCH_DOTS` = 16 dots
-//!   (two characters) before it. MAME takes BXR at the display start; that drew one line wrong in
-//!   Bomberman '94, and a **closed-box measurement** (the reference's docs/restart.md; Bomberman '94
-//!   and After Burner II at frame 300 against Mesen2 b9fa69d and Beetle PCE b96c11e) gives both
-//!   referees' pictures with the scroll taken 12 or 16 dots early, not 0, 8, 24 or 40: FITTED,
-//!   emulator tier, provisional; the reason offered (the first character's fetch precedes its
-//!   pixels) is a HYPOTHESIS. The line is drawn at the display start (chip.rs `render_line`).
-//! - **Raster compare** as the sync falls, against the counter as the previous line's step left
-//!   it [emu: MAME compares at the falling edge]. The counter is set to $40 at the step of the line
-//!   before the display period [mfr: RCR "set to '64' at the previous scanning line of start timing
-//!   of display period and is incremented for each scan"], so RCR $40 interrupts as the first
-//!   display line begins [hw: pcetech 5.1, $40 = line 25, $146 = line 24 of the next frame]. Where
-//!   in the line no document says. A **closed-box measurement** (the reference's docs/restart.md)
-//!   found no single place that suits both After Burner II (identical to both referees at 0 of the
-//!   offsets tried, 0-500 master clocks after the sync falls, and at the previous display's end)
-//!   and Bomberman '94 (identical from 40 to 333): MAME's place is kept, After Burner II being one
-//!   of the 18 gate titles; Bomberman '94 was settled instead by the scroll latch below
-//!   (provisional).
+//!   MAME: the sync's end restarts the horizontal periods]. The line is drawn at the display start
+//!   (chip.rs `render_line`).
+//! - **The scroll is taken once a line**, `SCROLL_LATCH_DOTS` = 34 dots before the display start:
+//!   the vertical scroll counter counts there, and BXR and CR's SB/BB are taken with it [mfr: BXR,
+//!   BYR, CR "valid with the next scanning line"]. With HDS below 4 that is before the line step.
+//!   OBSERVED (pcengine-python's docs/raster-line.md, a probe card on Mesen2 b9fa69d and Beetle
+//!   PCE b96c11e): one moment for all three, tied to the display start in dots at every dot clock;
+//!   a BYR write shows as BYR + 1 whenever it lands. The 34 is Mesen2's (Beetle's is 21 to 24):
+//!   FITTED.
+//! - **Raster compare** as the display width ends, `RASTER_COMPARE_DOTS` = 15 dots before the end
+//!   that HDS and HDW give, against the counter as this line's step left it: the flag for a line
+//!   rises in the line before it. OBSERVED (the same probe): both detectors tie it to the display's
+//!   end, and neither to the sync, HSW or HDE. The 15 is Mesen2's (Beetle's is 4): FITTED, the two
+//!   differing by the delay each has between a VDC event and the picture. A width that runs past the
+//!   next line step, or a display that never starts, is compared at that step (a choice). The
+//!   counter is set to $40 at the step of the line before the display period [mfr: RCR "set to '64'
+//!   at the previous scanning line of start timing of display period and is incremented for each
+//!   scan"], so RCR $40 interrupts for the first display line [hw: pcetech 5.1, $40 = line 25,
+//!   $146 = line 24 of the next frame]. Where in the line no document says.
 //!
 //! **The frame.** The vertical periods follow the manual's encodings, counted in line steps from the
 //! line on which the vertical sync falls (the board calls `vsync` as line `frame_lines - 3` begins):
@@ -98,12 +97,11 @@ use crate::regs as r;
 pub const CHARACTER_DOTS: i64 = 8;
 /// [hw: pcetech 7] the front porch is VCR + 3 lines
 pub const FRONT_PORCH_EXTRA_LINES: i64 = 3;
-/// Master clocks from the sync's fall to the raster compare [emu: MAME: 0]; an experiment's knob
-/// (the reference's docs/restart.md: no single value fits both After Burner II and Bomberman '94).
-pub const RASTER_COMPARE_CLOCKS: i64 = 0;
-/// Dots before the display start at which the scroll registers are taken (closed-box fit, module
-/// doc): two characters, the fetch of the first character having to precede its pixels.
-pub const SCROLL_LATCH_DOTS: i64 = 16;
+/// Dots before the display width's end at which the raster counter is compared, and before the
+/// display start at which the scroll is taken. OBSERVED for what they hang from, FITTED for the
+/// numbers (Mesen2's, one pair: pcengine-python docs/raster-line.md).
+pub const RASTER_COMPARE_DOTS: i64 = 15;
+pub const SCROLL_LATCH_DOTS: i64 = 34;
 
 /// The vertical periods, in the manual's order [mfr: Fig. 2-2-1].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -143,11 +141,14 @@ pub struct Sequencer {
     vsync_this_line: bool,
     /// raster counter - $40; out of range until the first display period
     pub rcr_count: i64,
-    rcr_compared: i64,
+    /// this line's raster compare has not been made yet
+    compare_owed: bool,
+    /// this line's step has been taken (false from the sync's fall to it)
+    stepped: bool,
     /// display lines begun in this display period, less one
     pub display_count: i64,
     pub burst_mode: bool,
-    /// CR as the display start of this line took it
+    /// CR as this line took it, with the scroll
     pub cr_cache: u16,
     /// this line draws (display period, not burst mode)
     pub display_line: bool,
@@ -175,7 +176,8 @@ impl Sequencer {
             lines_left: 1,
             vsync_this_line: false,
             rcr_count,
-            rcr_compared: rcr_count,
+            compare_owed: false,
+            stepped: true,
             display_count: -1,
             burst_mode: false,
             cr_cache: 0,
@@ -225,9 +227,12 @@ impl Vdc {
             self.now = when;
             match name {
                 Event::Step => self.seq_step(when),
-                Event::Latch => self.latch_scroll(),
+                Event::Latch => {
+                    self.seq.cr_cache = self.regs.cr(); // [mfr: CR SB/BB "valid from the next horizontal ..."]
+                    self.latch_scroll(self.seq_first_display_line());
+                }
                 Event::Display => self.seq_display_start(when),
-                Event::Raster => self.raster_test(self.seq.rcr_compared),
+                Event::Raster => self.seq_compare(),
                 Event::Vblank => self.vblank_begins(),
                 Event::Collision => self.collision_hit(),
             }
@@ -242,15 +247,18 @@ impl Vdc {
         self.seq.origin = mclk;
         self.seq.divider = divider;
         self.seq.vsync_this_line = false;
-        self.seq.rcr_compared = self.seq.rcr_count; // the count as the previous line step left it
-        if RASTER_COMPARE_CLOCKS != 0 {
-            self.seq
-                .schedule(mclk + RASTER_COMPARE_CLOCKS, Event::Raster);
-        } else {
-            self.raster_test(self.seq.rcr_compared); // [emu: MAME] as the sync falls
-        }
+        self.seq.stepped = false;
         let step_at = mclk + self.hsync_clocks;
         self.seq.schedule(step_at, Event::Step);
+        // The scroll, once a line. It can come before the step, so it is placed here, with the HDS
+        // of this moment; a display that would start past the next step has it at this step.
+        let start = step_at + (self.regs.hds() + 1) * CHARACTER_DOTS * divider;
+        if start < step_at + self.line_clocks {
+            self.seq
+                .schedule(mclk.max(start - SCROLL_LATCH_DOTS * divider), Event::Latch);
+        } else {
+            self.seq.schedule(step_at, Event::Latch);
+        }
         // The vertical blanking of the line after the display period (or the line after a cut).
         if self.seq.vblank_owed || (self.seq.vphase == VPhase::Vdw && self.seq.lines_left == 0) {
             self.seq.vblank_owed = false;
@@ -277,10 +285,16 @@ impl Vdc {
         // [emu: MAME] the end of the sync restarts the horizontal periods: a display that ran on
         // from the last line ends here, and one that never started is dropped.
         self.seq.drop_events(Event::Display);
-        self.seq.drop_events(Event::Latch);
         if self.seq.active_end > now {
             self.seq.active_end = now;
         }
+        self.seq.stepped = true;
+        if self.seq.compare_owed {
+            // the last line's display ran on to here, or never started
+            self.seq.drop_events(Event::Raster);
+            self.seq_compare();
+        }
+        self.seq.compare_owed = true;
         self.line_begins();
         self.seq.rcr_count += 1;
         if self.seq.vsync_this_line {
@@ -302,10 +316,24 @@ impl Vdc {
         }
         let start = now + (self.regs.hds() + 1) * CHARACTER_DOTS * self.seq.divider;
         if start < self.seq.origin + self.line_clocks + self.hsync_clocks {
-            let latch = now.max(start - SCROLL_LATCH_DOTS * self.seq.divider);
-            self.seq.schedule(latch, Event::Latch);
             self.seq.schedule(start, Event::Display);
         }
+    }
+
+    /// Is this line the display period's first? Asked when the scroll is taken, which may be
+    /// before the line's step has entered the period (a vertical sync on this line has already
+    /// left VDS by then).
+    fn seq_first_display_line(&self) -> bool {
+        if self.seq.stepped {
+            return self.seq.vphase == VPhase::Vdw && self.seq.display_count == 0;
+        }
+        self.seq.vphase == VPhase::Vds && self.seq.lines_left <= 0
+    }
+
+    fn seq_compare(&mut self) {
+        self.seq.compare_owed = false;
+        let count = self.seq.rcr_count;
+        self.raster_test(count);
     }
 
     fn seq_following(phase: VPhase) -> VPhase {
@@ -352,8 +380,12 @@ impl Vdc {
         let width = (self.regs.hdw() + 1) * CHARACTER_DOTS * self.seq.divider;
         self.seq.active_end =
             (now + width).min(self.seq.origin + self.line_clocks + self.hsync_clocks);
-        // [mfr: CR SB/BB "valid from the next horizontal display"]
-        self.seq.cr_cache = self.regs.cr();
+        // On every line, in blanking and burst mode too (docs/raster-line.md); a time past the next
+        // step is met by that step first.
+        self.seq.schedule(
+            (now + width - RASTER_COMPARE_DOTS * self.seq.divider).max(now),
+            Event::Raster,
+        );
         self.render_line();
     }
 }
