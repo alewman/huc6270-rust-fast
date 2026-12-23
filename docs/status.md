@@ -6,6 +6,39 @@ the speed fork of huc6270-rust: every count here is agreement with huc6270-pytho
 reference that huc6270-rust transcribes (execution fidelity). Nothing here ran on a real
 console, and none of it is evidence about the real chip.
 
+## 2026-12-23: the raster compare and the scroll's place (branch `carry-pce-raster`, gate at `64889ab`)
+
+The same carry as huc6270-rust (`f8025cf`), transcribed from huc6270-python `ee7c482`
+(pcengine-python `docs/raster-line.md`, "What the Rust versions must carry", items 1-7), with
+the fork's `chip.rs` kept (`earlier`, `holding`, `next_event`, `render_line`/`row_into`,
+`drawn_row`). Gate `scripts/ladder.sh --faults` in WSL2 on the gaming PC (16 threads, `nice -n
+5`), 2026-12-23 18:20:09-18:22:08 UTC, `JOBS=2`, job-budget 119.04 s, peak 650.6 MiB, oom_kill 0:
+
+| Step | Result |
+| --- | --- |
+| fmt, clippy `-D warnings` (stable) | clean |
+| `cargo test --release` | **20 pass**: the two cropped-row tests, the 17 tests `ee7c482` added or changed (`src/raster_tests.rs`), and the README's example |
+| Lockstep, `scripts/lockstep.py --cases 80` | **80 of 80 cases identical** to `ee7c482` (fresh reference traces): every value read with its time and the CPU's hold, every row's CRC-32 and the IRQ line, the final VRAM, SAT and registers |
+| Seeded faults, `scripts/seeded_faults.py` | **57 of 57 caught**: huc6270-rust's 54 (the BYR fault updated, 18 new for the new lines) and three on the fork's own code: the bitplane spread, the earlier-of-two fold, and the new `the next event forgets the sequence's raster` |
+
+**Item 8 (the fast paths).** huc6270-rust-fast has no closed-form prediction of a raster
+interrupt: its `Vdc::next_event` (`chip.rs`) folds `seq_next_event`, `commit_event` and
+`dma_next_event` with `earlier`, and `Sequencer::next_event` returns the earliest scheduled
+event, which now includes the `Event::Raster` scheduled at the display start from HDW and the
+dot clock (and the `Event::Latch` scheduled in `hsync` from HDS). Checked: `next_event` (no
+cache; the fold picks the minimum, and a new seeded fault drops `Event::Raster` from
+`Sequencer::next_event`), and the fork's other own code (`holding`, `render_line`/`row_into`,
+`drawn_row`) makes no timing prediction. **No speed claim**: no change was aimed at speed.
+
+**Saved state.** The VDC fields changed shape (`rcr_compared` out, `compare_owed`/`stepped` in;
+`bg_y_counter` out, `byr_written` in); pcengine-rust-fast's state version rises 3 -> 4. The
+reference pin moves `bd8ac38` -> `ee7c482` (`scripts/fetch_reference.sh`); `a7170c4`'s
+`vram_words` option (between them) is still not carried (32,768 words, the reference's default,
+is what the lockstep runs). Nothing here ran on a real console.
+
+**Branches.** `main` is `bc5b71b`; `carry-pce-raster` is this carry (code `64889ab` plus this
+documentation commit). Nothing pushed.
+
 ## 2026-12-22: where `main` stands, and the quick check
 
 | Check | Command | Count | Commit, date |

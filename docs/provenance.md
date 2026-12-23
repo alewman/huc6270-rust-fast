@@ -15,3 +15,14 @@ pcengine-python's) document of that name.
 ## Author respect
 
 Nothing here comes through a set-aside lineage (huc6270-python docs/provenance.md).
+
+## Note of 2026-12-23 (the raster compare and the scroll's place)
+
+`src/sequencer.rs` and `src/chip.rs` carry the same huc6270-python `ee7c482` transcription as
+huc6270-rust (`f8025cf`), keeping the fork's `chip.rs` (`earlier`, `holding`, `next_event`,
+`render_line`/`row_into`, `drawn_row`): the raster compare 15 dots before the display width's
+end, the scroll taken once a line 34 dots before the display start with BXR, CR's layer bits and
+the vertical counter, a compare still owed at the line step. `src/raster_tests.rs` transcribes
+the tests `ee7c482` added or changed. `scripts/fetch_reference.sh` pins `ee7c482`;
+`a7170c4`'s `vram_words` option is still not carried (the crate fits 32,768 words, the
+reference's default).
