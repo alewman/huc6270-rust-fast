@@ -32,8 +32,8 @@ it must reach huc6270-rust first and arrive here by merge.
 
 **Downstream.** pcengine-rust-fast depends on this crate at `4d27218` (its `Cargo.toml`).
 
-**Branches.** `main` equals the public repository's `main` (`4d27218`). `docs-2026-12-22` is
-local and not pushed.
+**Branches.** `main`'s code is `4d27218`'s; the documentation pass of 2026-12-22 sits on top
+of it and changes documents only.
 
 ## 2026-12-07: the fork, made from huc6270-rust `c9370fc` and pcengine-rust-fast's kept VDC changes
 

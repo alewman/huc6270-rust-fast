@@ -29,8 +29,9 @@ pixels come from a table and are drawn straight into the line's row; the chip's 
 worked out by hand; and a host can read the finished row in place (`drawn_row`) without a copy.
 
 **How much faster: not measured here.** The changes were timed and kept inside
-pcengine-rust-fast before the chip became a repository of its own (2026-12-07). Its README
-records, for the whole emulator on a desktop processor, 1.176 times for the next-event change,
+pcengine-rust-fast before the chip became a repository of its own (2026-12-07). Its
+`docs/fast-manual.md` records, for the whole emulator on a desktop processor, 1.176 times for
+the next-event change,
 1.038 for the tile table and 1.031 for the copy-free line path, part of which was later
 removed. This repository has no benchmark: there is no figure for this crate against
 huc6270-rust, none on several code layouts, and none on a browser or phone.
@@ -89,8 +90,8 @@ faster where that matters. Only the first is shown in this repository.
 | Speed | nothing in this repository | nothing; see "How much faster" above |
 
 The first two rows were last run on 2026-12-07 at `4d27218` (`scripts/ladder.sh --faults`),
-which is still the head of `main`. `cargo test --release` gave 3 passed on 2026-12-22 with this
-README. [docs/status.md](docs/status.md) has each command, count, commit and date.
+and only documents have changed since. `cargo test --release` gave 3 passed on 2026-12-22 with
+this README. [docs/status.md](docs/status.md) has each command, count, commit and date.
 
 ```console
 cargo test --release                     # seconds, needs nothing else
@@ -103,9 +104,9 @@ scripts/ladder.sh [--faults]             # format, lints, tests, the 80 cases [a
 This is one of a family of emulators that keeps three versions of each part. The Python one is
 the specification, where hardware behaviour is defined and corrected; the Rust one transcribes
 it line by line and must match it on every value and every row; the fast one (this) makes that
-faster without changing a result. A wrong behaviour found here is reported to huc6270-python,
-fixed there, and arrives here by merging huc6270-rust. This fork was made from huc6270-rust
-`c9370fc`, which follows huc6270-python `bd8ac38`.
+faster without changing a result (for this crate the gain is not measured: above). A wrong
+behaviour found here is reported to huc6270-python, fixed there, and arrives here by merging
+huc6270-rust. This fork was made from huc6270-rust `c9370fc`, which follows huc6270-python `bd8ac38`.
 [pcengine-rust-fast](https://github.com/alewman/pcengine-rust-fast) depends on it at `4d27218`;
 play-pce, a site that runs that emulator in a browser, is built on it.
 

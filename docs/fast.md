@@ -33,10 +33,11 @@ API differs from huc6270-rust, and saved state is the same.
 ## Where the speed was measured, and what is not known
 
 Not here. The changes were made, timed and kept inside pcengine-rust-fast while the chip was
-still that repository's video module, and its README records each as an A/B (two builds timed
-in alternation) against the build before it, on a desktop processor:
+still that repository's video module, and its `docs/fast-manual.md` (its README
+until 2026-12-22) records each as an A/B (two builds timed in alternation) against the build
+before it, on a desktop processor:
 
-| Change | Factor recorded in pcengine-rust-fast's README |
+| Change | Factor recorded in pcengine-rust-fast's `docs/fast-manual.md` |
 | --- | ---: |
 | The next event by hand | x1.176 |
 | The tile line from a bitplane table, drawn into the row | x1.038 |
