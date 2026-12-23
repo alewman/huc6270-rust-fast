@@ -55,8 +55,9 @@ paid in the board when they were made", not "is N times faster".
 ## How identity with huc6270-rust is checked
 
 The fork runs huc6270-rust's own gate on its own code: the same 80 generated cases compared
-with huc6270-python, value by value and row by row, and huc6270-rust's 36 seeded faults plus
-two on the fork's code (the bitplane spread, the earlier-of-two fold): 38 of 38 caught
+with huc6270-python, value by value and row by row, and huc6270-rust's 54 seeded faults plus
+three on the fork's code (the bitplane spread, the earlier-of-two fold, the next event
+forgetting the raster compare): 57 of 57 caught
 ([status.md](status.md)). It is not compared with huc6270-rust directly; both are compared with
 the same reference on the same cases. pcengine-rust-fast then runs the fork inside the whole
 machine (its own `docs/status.md`).

@@ -44,7 +44,8 @@ words, the reference's default, which the checks run it at), colours and sync ge
 HuC6260 chip), the rest of the console.
 
 **Not known.** Like huc6270-rust, this adds no evidence about the real chip: it is checked
-against huc6270-python only, and is as right as that reference and no more. Whether the three
+against huc6270-python only, and is as right as that reference and no more (the 15 and 34 dots
+above are fitted to another emulator's behaviour, not measured on a console). Whether the three
 changes still pay, and by how much, is not known. Version 0.1.0, not on crates.io.
 
 ## A short example

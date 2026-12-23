@@ -11,8 +11,9 @@ console, and none of it is evidence about the real chip.
 The same carry as huc6270-rust (`f8025cf`), transcribed from huc6270-python `ee7c482`
 (pcengine-python `docs/raster-line.md`, "What the Rust versions must carry", items 1-7), with
 the fork's `chip.rs` kept (`earlier`, `holding`, `next_event`, `render_line`/`row_into`,
-`drawn_row`). Gate `scripts/ladder.sh --faults` in WSL2 on the gaming PC (16 threads, `nice -n
-5`), 2026-12-23 18:20:09-18:22:08 UTC, `JOBS=2`, job-budget 119.04 s, peak 650.6 MiB, oom_kill 0:
+`drawn_row`). Gate `scripts/ladder.sh --faults`, run on 2026-12-23 on two machines, first under
+WSL2, then again from the start on a Linux one, with the same counts and each fault caught by
+the same check:
 
 | Step | Result |
 | --- | --- |
