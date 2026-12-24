@@ -9,10 +9,11 @@ console, and none of it is evidence about the real chip.
 ## 2026-12-24: the blanking flag hangs from the display start (branch `carry-pce-line`, gate at `391f805`)
 
 The same carry as huc6270-rust (`9cf60cc`), transcribed from huc6270-python `adadbe0`
-(pcengine-python `docs/raster-line.md`: the blanking flag's place and the late latch), with the
+(pcengine-python `docs/raster-line.md`: the blanking flag's place and the early latch), with the
 fork's `chip.rs` kept (`earlier`, `holding`, `next_event`, `render_line`/`row_into`,
-`drawn_row`). Gate `scripts/ladder.sh --faults` on the gaming PC's WSL2 (16 threads, `nice -n 5`,
-2026-12-24 00:44:11-00:46:36 UTC, `JOBS=2`):
+`drawn_row`). Gate `scripts/ladder.sh --faults`, run on 2026-12-24 on two machines, first under
+WSL2, then again from the start on a Linux one, with the same counts and each fault caught by
+the same check:
 
 | Step | Result |
 | --- | --- |
@@ -31,8 +32,8 @@ fork's own code makes no timing prediction. **No speed claim**: no change was ai
 `ee7c482` -> `adadbe0` (`scripts/fetch_reference.sh`); `vram_words` is still not carried.
 Nothing here ran on a real console.
 
-**Branches.** `main` is `bc5b71b`; `carry-pce-line` is this carry (code `391f805` plus this
-documentation commit), stacked on `carry-pce-raster` (`f771d50`). Nothing pushed.
+**Branches.** `main` is `bc5b71b`; `carry-pce-line` is this carry (code `391f805`, documents
+after it), stacked on `carry-pce-raster` (`f771d50`). Nothing pushed.
 
 ## 2026-12-23: the raster compare and the scroll's place (branch `carry-pce-raster`, gate at `64889ab`)
 
