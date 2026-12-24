@@ -6,6 +6,34 @@ the speed fork of huc6270-rust: every count here is agreement with huc6270-pytho
 reference that huc6270-rust transcribes (execution fidelity). Nothing here ran on a real
 console, and none of it is evidence about the real chip.
 
+## 2026-12-24: the blanking flag hangs from the display start (branch `carry-pce-line`, gate at `391f805`)
+
+The same carry as huc6270-rust (`9cf60cc`), transcribed from huc6270-python `adadbe0`
+(pcengine-python `docs/raster-line.md`: the blanking flag's place and the late latch), with the
+fork's `chip.rs` kept (`earlier`, `holding`, `next_event`, `render_line`/`row_into`,
+`drawn_row`). Gate `scripts/ladder.sh --faults` on the gaming PC's WSL2 (16 threads, `nice -n 5`,
+2026-12-24 00:44:11-00:46:36 UTC, `JOBS=2`):
+
+| Step | Result |
+| --- | --- |
+| fmt, clippy `-D warnings` (stable) | clean |
+| `cargo test --release` | **24 pass**: the two cropped-row tests, the 17 tests `ee7c482` added or changed, the 4 `adadbe0` added (`src/raster_tests.rs`), and the README's example |
+| Lockstep, `scripts/lockstep.py --cases 80` | **80 of 80 cases identical** to `adadbe0` (fresh reference traces) |
+| Seeded faults, `scripts/seeded_faults.py` | **62 of 62 caught**: huc6270-rust's 59 and the three on the fork's own code: the bitplane spread, the earlier-of-two fold, and the next event forgetting the sequence's raster |
+
+**The fast paths.** `Vdc::next_event` still folds the three events with `earlier`; the sequence's
+next event now includes `Event::EarlyLatch` and the `Event::Vblank` at the flag's new place (the
+display start less `vblank_lead` dots), so the board's horizon and wait skip see both; the
+fork's own code makes no timing prediction. **No speed claim**: no change was aimed at speed.
+
+**Saved state.** The VDC fields changed shape (`vblank_lead` for `vblank_dots`, `stepped` out,
+`EarlyLatch` in); pcengine-rust-fast's state version rises 4 -> 5. The reference pin moves
+`ee7c482` -> `adadbe0` (`scripts/fetch_reference.sh`); `vram_words` is still not carried.
+Nothing here ran on a real console.
+
+**Branches.** `main` is `bc5b71b`; `carry-pce-line` is this carry (code `391f805` plus this
+documentation commit), stacked on `carry-pce-raster` (`f771d50`). Nothing pushed.
+
 ## 2026-12-23: the raster compare and the scroll's place (branch `carry-pce-raster`, gate at `64889ab`)
 
 The same carry as huc6270-rust (`f8025cf`), transcribed from huc6270-python `ee7c482`

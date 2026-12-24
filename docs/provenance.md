@@ -26,3 +26,12 @@ the vertical counter, a compare still owed at the line step. `src/raster_tests.r
 the tests `ee7c482` added or changed. `scripts/fetch_reference.sh` pins `ee7c482`;
 `a7170c4`'s `vram_words` option is still not carried (the crate fits 32,768 words, the
 reference's default).
+
+## Note of 2026-12-24 (the blanking flag's place)
+
+`src/sequencer.rs` and `src/chip.rs` carry the same huc6270-python `adadbe0` transcription as
+huc6270-rust (`9cf60cc`), keeping the fork's `chip.rs`: the vertical blanking flag hangs from
+the display start, `vblank_lead` = 24 dots before it (`VBLANK_LEAD`), moving with HDS; the
+first display line's scroll is an early latch when its place falls before the line step.
+`src/raster_tests.rs` transcribes the four tests `adadbe0` added. `scripts/fetch_reference.sh`
+pins `adadbe0`; `vram_words` is still not carried.

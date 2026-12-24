@@ -24,7 +24,8 @@ behaviour is defined; its README says what the chip does in a console.
 
 **Works.** Everything huc6270-rust does, with the same results: the processor's port and its
 waits, line and frame timing (the raster compare 15 dots before the display width's end, the
-scroll taken once a line 34 dots before the display start), background, sprites, both block
+scroll taken once a line 34 dots before the display start, the vertical blanking flag
+`vblank_lead` = 24 dots before the display start that the line's HDS gives), background, sprites, both block
 copies, the interrupt flags, the two PC-FX options, and the same saved state. The three changes:
 a background tile line's eight pixels come from a table and are drawn straight into the line's
 row; the chip's next event is worked out by hand; and a host can read the finished row in place
@@ -39,13 +40,14 @@ removed. This repository has no benchmark: there is no figure for this crate aga
 huc6270-rust, none on several code layouts, and none on a browser or phone.
 
 **Not here.** What huc6270-rust lacks too: the reference's option for 65,536 words of video
-memory (`vram_words`, its commit `a7170c4`, which `ee7c482` includes; the crate fits 32,768
+memory (`vram_words`, its commit `a7170c4`, which `adadbe0` includes; the crate fits 32,768
 words, the reference's default, which the checks run it at), colours and sync generation (the
 HuC6260 chip), the rest of the console.
 
 **Not known.** Like huc6270-rust, this adds no evidence about the real chip: it is checked
 against huc6270-python only, and is as right as that reference and no more (the 15 and 34 dots
-above are fitted to another emulator's behaviour, not measured on a console). Whether the three
+above are fitted to another emulator's behaviour and the 24 of the blanking flag to
+photographs, not measured on a console). Whether the three
 changes still pay, and by how much, is not known. Version 0.1.0, not on crates.io.
 
 ## A short example
@@ -89,20 +91,20 @@ faster where that matters. Only the first is shown in this repository.
 | Check | What runs | Passing shows |
 | --- | --- | --- |
 | huc6270-rust's side-by-side check, run on this code (`scripts/lockstep.py`) | 80 generated cases against huc6270-python: every value read with its time and the processor's wait, a checksum of every row, the interrupt line, the final memory and registers | 80 of 80 identical: the fork agrees with the reference wherever huc6270-rust was shown to |
-| Seeded faults (`scripts/seeded_faults.py`) | 57 one-line faults put in one at a time: huc6270-rust's 54 (one updated, 18 for the raster compare and the scroll's place) and three on the fork's own code (the bitplane spread, the earlier-of-two fold, and the next event forgetting the sequence's raster) | 57 of 57 caught: the checks can fail |
-| `cargo test` | 19 unit tests (two of a cropped row, and the 17 that huc6270-python `ee7c482` added or changed) and this README's example | 20 pass |
+| Seeded faults (`scripts/seeded_faults.py`) | 62 one-line faults put in one at a time: huc6270-rust's 59 and three on the fork's own code (the bitplane spread, the earlier-of-two fold, and the next event forgetting the sequence's raster) | 62 of 62 caught: the checks can fail |
+| `cargo test` | 23 unit tests (two of a cropped row, the 17 that huc6270-python `ee7c482` added or changed, and the 4 `adadbe0` added: the blanking flag's place, `vblank_lead`, a display that never starts, the first display line at BYR at every HDS) and this README's example | 24 pass |
 | pcengine-rust-fast's own checks | the fork inside a whole console, against pcengine-python | recorded in that repository |
 | Speed | nothing in this repository | nothing; see "How much faster" above |
 
-The first three rows were last run on 2026-12-23 at `64889ab` (`scripts/ladder.sh --faults`,
-branch `carry-pce-raster`): 80 of 80 cases identical to huc6270-python `ee7c482` (fresh
-reference traces), 57 of 57 faults caught, `cargo test --release` 20 passed.
+The first three rows were last run on 2026-12-24 at `391f805` (`scripts/ladder.sh --faults`,
+branch `carry-pce-line`): 80 of 80 cases identical to huc6270-python `adadbe0` (fresh
+reference traces), 62 of 62 faults caught, `cargo test --release` 24 passed.
 [docs/status.md](docs/status.md) has each command, count, commit and date.
 
 ```console
 cargo test --release                     # seconds, needs nothing else
 PYTHON=pypy3 scripts/fetch_reference.sh  # huc6270-python at its pinned commit, into external/
-scripts/ladder.sh [--faults]             # format, lints, tests, the 80 cases [and the 57 faults]
+scripts/ladder.sh [--faults]             # format, lints, tests, the 80 cases [and the 62 faults]
 ```
 
 ## Where it sits in the family
@@ -112,12 +114,12 @@ the specification, where hardware behaviour is defined and corrected; the Rust o
 it line by line and must match it on every value and every row; the fast one (this) makes that
 faster without changing a result (for this crate the gain is not measured: above). A wrong
 behaviour found here is reported to huc6270-python, fixed there, and arrives here by merging
-huc6270-rust. This fork was made from huc6270-rust `c9370fc`; it now carries up to `64889ab` on
-branch `carry-pce-raster` (the parent's `ee7c482` carry: huc6270-python `ee7c482`'s raster
-compare and scroll's place; `vram_words` of `a7170c4` still not carried).
-[pcengine-rust-fast](https://github.com/alewman/pcengine-rust-fast) depends on it at `4d27218`
-on `main`, and at `64889ab` on its `carry-pce-raster` branch pending merge; play-pce, a site
-that runs that emulator in a browser, is built on it.
+huc6270-rust. This fork was made from huc6270-rust `c9370fc`; it now carries up to `391f805` on
+branch `carry-pce-line` (stacked on `carry-pce-raster`; the parent's `adadbe0` carry: the
+blanking flag hanging from the display start and the early latch; `vram_words` of `a7170c4`
+still not carried). [pcengine-rust-fast](https://github.com/alewman/pcengine-rust-fast) depends
+on it at `4d27218` on `main`, and at `391f805` on its `carry-pce-line` branch pending merge;
+play-pce, a site that runs that emulator in a browser, is built on it.
 
 ## More to read
 
