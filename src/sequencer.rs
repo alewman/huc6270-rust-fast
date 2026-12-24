@@ -12,7 +12,7 @@
 //!     [hw]  Charles MacDonald, pcetech.txt sections 5.1, 5.4 and 7 (tested on hardware).
 //!     [emu] MAME huc6270.cpp / huc6260.cpp (BSD-3-Clause): an emulator, used where the two
 //!           documents say nothing, and named where it is used.
-//!     [fit] Covell's CPU-test photographs (tier 1) through `vblank_dots`.
+//!     [fit] Covell's CPU-test photographs (tier 1) through `vblank_lead`.
 //!
 //! **The line** (the board's frame: a line starts when the VCE's horizontal sync falls):
 //!
@@ -65,13 +65,14 @@
 //! beginning of a vertical display period", VCR "at the beginning of a vertical front porch"].
 //!
 //! - **Vertical blanking** begins on the first line after the display period [hw: pcetech 5, status
-//!   bit 5]. Its time inside that line is `vblank_dots` dots after the line step, -16 by default
-//!   (before it: FITTED to Covell's photographs, tier 1, U19: the place the earlier default of -8 held
-//!   against the photographs before the display moved 8 dots nearer the sync; -18 fits them best,
-//!   the reference's docs/restart.md), or the display start of that
-//!   line with `vblank_dots=None` [emu: MAME's comment "VBlank IRQ happens at the beginning of HDW
-//!   period after VDW ends"]. Then: the VD flag, the VRAM -> SAT transfer [mfr: "at the beginning of
-//!   a vertical blanking period"] and the MWR fields that change only then [mfr: MWR VM/SM/SCREEN].
+//!   bit 5], `vblank_lead` dots before the display start that this line's HDS gives (24 by default;
+//!   0 is the display start itself [emu: MAME's comment "VBlank IRQ happens at the beginning of HDW
+//!   period after VDW ends"]). That it hangs from the display start and not from the sync, in dots at
+//!   every dot clock: OBSERVED on two detectors (pcengine-python docs/raster-line.md). The 24: FITTED
+//!   to Covell's photographs (tier 1, U19), all of them with HDS 0 at 5 MHz; 26 fits them best. A
+//!   display that would start past the next line step has it at this step (a choice). Then: the VD
+//!   flag, the VRAM -> SAT transfer [mfr: "at the beginning of a vertical blanking period"] and the
+//!   MWR fields that change only then [mfr: MWR VM/SM/SCREEN].
 //! - A display period that the VCE's vertical sync cuts short has its vertical blanking on the next
 //!   line [hw: pcetech 5: with more than 261 display lines "the interrupt will always occur on line
 //!   261", the line after the sync begins on line 260].
@@ -102,6 +103,10 @@ pub const FRONT_PORCH_EXTRA_LINES: i64 = 3;
 /// numbers (Mesen2's, one pair: pcengine-python docs/raster-line.md).
 pub const RASTER_COMPARE_DOTS: i64 = 15;
 pub const SCROLL_LATCH_DOTS: i64 = 34;
+/// Dots before the display start at which the vertical blanking flag rises; the reference's
+/// default (and the board's). OBSERVED for what it hangs from, FITTED for the 24 (pcengine-python
+/// docs/raster-line.md, U19).
+pub const VBLANK_LEAD: i64 = 24;
 
 /// The vertical periods, in the manual's order [mfr: Fig. 2-2-1].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -120,6 +125,7 @@ pub enum VPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     Step,
+    EarlyLatch,
     Latch,
     Display,
     Raster,
@@ -129,7 +135,8 @@ pub enum Event {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sequencer {
-    pub vblank_dots: Option<i64>,
+    /// dots from the vertical blanking flag to the display start
+    pub vblank_lead: i64,
     /// master clocks per dot on this line (the VCE's, read at the line start)
     pub divider: i64,
     /// master-clock time at which this line's sync fell
@@ -143,8 +150,6 @@ pub struct Sequencer {
     pub rcr_count: i64,
     /// this line's raster compare has not been made yet
     compare_owed: bool,
-    /// this line's step has been taken (false from the sync's fall to it)
-    stepped: bool,
     /// display lines begun in this display period, less one
     pub display_count: i64,
     pub burst_mode: bool,
@@ -165,11 +170,11 @@ pub struct Sequencer {
 }
 
 impl Sequencer {
-    /// The reference's default is `vblank_dots = Some(-16)`.
-    pub fn new(vblank_dots: Option<i64>) -> Sequencer {
+    /// The reference's default is `vblank_lead = 24` (`VBLANK_LEAD`).
+    pub fn new(vblank_lead: i64) -> Sequencer {
         let rcr_count = 0x3FF;
         Sequencer {
-            vblank_dots,
+            vblank_lead,
             divider: 4,
             origin: 0,
             vphase: VPhase::Vsw,
@@ -177,7 +182,6 @@ impl Sequencer {
             vsync_this_line: false,
             rcr_count,
             compare_owed: false,
-            stepped: true,
             display_count: -1,
             burst_mode: false,
             cr_cache: 0,
@@ -227,9 +231,15 @@ impl Vdc {
             self.now = when;
             match name {
                 Event::Step => self.seq_step(when),
+                Event::EarlyLatch => {
+                    // Before the line's step, which will enter the display period (a vertical sync on
+                    // this line has already left VDS by then).
+                    self.seq_latch(self.seq.vphase == VPhase::Vds && self.seq.lines_left <= 0);
+                }
                 Event::Latch => {
-                    self.seq.cr_cache = self.regs.cr(); // [mfr: CR SB/BB "valid from the next horizontal ..."]
-                    self.latch_scroll(self.seq_first_display_line());
+                    // After it. With HDS near the line's length this is past the next line's sync, and
+                    // still before the next step, so it is this line that is asked about.
+                    self.seq_latch(self.seq.vphase == VPhase::Vdw && self.seq.display_count == 0);
                 }
                 Event::Display => self.seq_display_start(when),
                 Event::Raster => self.seq_compare(),
@@ -247,26 +257,34 @@ impl Vdc {
         self.seq.origin = mclk;
         self.seq.divider = divider;
         self.seq.vsync_this_line = false;
-        self.seq.stepped = false;
         let step_at = mclk + self.hsync_clocks;
         self.seq.schedule(step_at, Event::Step);
         // The scroll, once a line. It can come before the step, so it is placed here, with the HDS
         // of this moment; a display that would start past the next step has it at this step.
         let start = step_at + (self.regs.hds() + 1) * CHARACTER_DOTS * divider;
-        if start < step_at + self.line_clocks {
-            self.seq
-                .schedule(mclk.max(start - SCROLL_LATCH_DOTS * divider), Event::Latch);
+        let starts = start < step_at + self.line_clocks;
+        let latch_at = if starts {
+            mclk.max(start - SCROLL_LATCH_DOTS * divider)
         } else {
-            self.seq.schedule(step_at, Event::Latch);
-        }
+            step_at
+        };
+        self.seq.schedule(
+            latch_at,
+            if latch_at >= step_at {
+                Event::Latch
+            } else {
+                Event::EarlyLatch
+            },
+        );
         // The vertical blanking of the line after the display period (or the line after a cut).
         if self.seq.vblank_owed || (self.seq.vphase == VPhase::Vdw && self.seq.lines_left == 0) {
             self.seq.vblank_owed = false;
-            let when = match self.seq.vblank_dots {
-                None => step_at + (self.regs.hds() + 1) * CHARACTER_DOTS * divider,
-                Some(vblank_dots) => step_at + vblank_dots * divider,
+            let when = if starts {
+                mclk.max(start - self.seq.vblank_lead * divider)
+            } else {
+                step_at
             };
-            self.seq.schedule(when.max(mclk), Event::Vblank);
+            self.seq.schedule(when, Event::Vblank);
         }
     }
 
@@ -288,7 +306,6 @@ impl Vdc {
         if self.seq.active_end > now {
             self.seq.active_end = now;
         }
-        self.seq.stepped = true;
         if self.seq.compare_owed {
             // the last line's display ran on to here, or never started
             self.seq.drop_events(Event::Raster);
@@ -320,14 +337,10 @@ impl Vdc {
         }
     }
 
-    /// Is this line the display period's first? Asked when the scroll is taken, which may be
-    /// before the line's step has entered the period (a vertical sync on this line has already
-    /// left VDS by then).
-    fn seq_first_display_line(&self) -> bool {
-        if self.seq.stepped {
-            return self.seq.vphase == VPhase::Vdw && self.seq.display_count == 0;
-        }
-        self.seq.vphase == VPhase::Vds && self.seq.lines_left <= 0
+    /// Take the scroll: CR's layer bits and the offsets (sequencer.py `_latch`).
+    fn seq_latch(&mut self, first_line: bool) {
+        self.seq.cr_cache = self.regs.cr(); // [mfr: CR SB/BB "valid from the next horizontal ..."]
+        self.latch_scroll(first_line);
     }
 
     fn seq_compare(&mut self) {

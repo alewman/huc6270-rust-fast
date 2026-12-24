@@ -66,7 +66,7 @@ fn register(vdc: &mut Vdc, number: usize, value: u16) {
 }
 
 fn main() {
-    let mut vdc = Vdc::new(None, Some(-16), true); // the PC Engine's defaults
+    let mut vdc = Vdc::new(None, 24, true); // the PC Engine's defaults (vblank_lead 24)
     register(&mut vdc, r::MAWR, 0x0100); // the video-memory address to write at
     register(&mut vdc, r::VRW, 0x1234); // the word; stored when its high byte arrives
     assert_eq!(vdc.vram[0x100], 0x1234);

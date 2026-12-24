@@ -105,13 +105,9 @@ fn main() {
         port_width: num(cfg[3]) as u8,
         raw_pixels: num(cfg[4]) != 0,
     };
-    let vblank_dots = if cfg[5] == "none" {
-        None
-    } else {
-        Some(num(cfg[5]))
-    };
+    let vblank_lead = num(cfg[5]);
     let (dma_resumes, divider, frame_lines) = (num(cfg[6]) != 0, num(cfg[7]), num(cfg[8]));
-    let mut vdc = Vdc::with_options(None, vblank_dots, dma_resumes, options);
+    let mut vdc = Vdc::with_options(None, vblank_lead, dma_resumes, options);
     for op in &ops[1..] {
         if op[0] == "v" {
             vdc.vram[num(op[1]) as usize] = num(op[2]) as u16;

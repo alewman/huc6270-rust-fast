@@ -25,7 +25,7 @@ mod raster_tests;
 
 pub use chip::{Vdc, VdcOptions, DISP, HSYNC_CLOCKS, LINE_CLOCKS, VRAM_WORDS};
 pub use regs::VdcRegisters;
-pub use sequencer::VPhase;
+pub use sequencer::{VPhase, VBLANK_LEAD};
 
 /// Python's `a // b` (floor division) on integers.
 #[inline]

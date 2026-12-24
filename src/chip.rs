@@ -151,21 +151,17 @@ fn earlier(a: Option<i64>, b: Option<i64>) -> Option<i64> {
 }
 
 impl Vdc {
-    /// The reference's defaults: `vblank_dots = Some(-16)`, `dma_resumes = true`; the board
-    /// options the PC Engine's (`with_options` for others).
-    pub fn new(
-        power_on: Option<&mut dyn RandomBits>,
-        vblank_dots: Option<i64>,
-        dma_resumes: bool,
-    ) -> Vdc {
-        Vdc::with_options(power_on, vblank_dots, dma_resumes, VdcOptions::default())
+    /// The reference's defaults: `vblank_lead = 24` (`VBLANK_LEAD`), `dma_resumes = true`; the
+    /// board options the PC Engine's (`with_options` for others).
+    pub fn new(power_on: Option<&mut dyn RandomBits>, vblank_lead: i64, dma_resumes: bool) -> Vdc {
+        Vdc::with_options(power_on, vblank_lead, dma_resumes, VdcOptions::default())
     }
 
     /// `new` with the board's options (the reference's `line_clocks`, `hsync_clocks`,
     /// `port_width`, `raw_pixels`).
     pub fn with_options(
         power_on: Option<&mut dyn RandomBits>,
-        vblank_dots: Option<i64>,
+        vblank_lead: i64,
         dma_resumes: bool,
         options: VdcOptions,
     ) -> Vdc {
@@ -196,7 +192,7 @@ impl Vdc {
             sat,
             status: 0,
             now: 0,
-            seq: Sequencer::new(vblank_dots),
+            seq: Sequencer::new(vblank_lead),
             dma: DmaEngine::new(dma_resumes),
             bg_x_offset: 0,
             bg_y_offset: 0,
@@ -809,6 +805,7 @@ impl Vdc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sequencer::VBLANK_LEAD;
 
     /// The reference's `tests/test_vdc_timing.py`
     /// `test_a_display_that_starts_before_the_row_is_cropped_and_the_row_keeps_its_length`: a
@@ -817,7 +814,7 @@ mod tests {
     /// reference's row grew to 682 dots, and this crate panicked). The early columns are dropped.
     #[test]
     fn a_display_that_starts_before_the_row_is_cropped_and_the_row_keeps_its_length() {
-        let mut vdc = Vdc::new(None, Some(-16), true);
+        let mut vdc = Vdc::new(None, VBLANK_LEAD, true);
         let seq = &mut vdc.seq;
         seq.divider = 4;
         seq.origin = 0;
@@ -840,7 +837,7 @@ mod tests {
             raw_pixels: true,
             ..VdcOptions::default()
         };
-        let mut vdc = Vdc::with_options(None, Some(-16), true, options);
+        let mut vdc = Vdc::with_options(None, VBLANK_LEAD, true, options);
         let seq = &mut vdc.seq;
         seq.divider = 4;
         seq.origin = 0;

@@ -8,7 +8,7 @@ The sync generator is huc6270-python's tests/raster.py (pcengine-python's board'
 record: row end, line start, chip events); src/bin/huc6270-trace.rs is the same in Rust. A case
 script (scripts/lockstep.py writes them) is one command per line:
 
-    config LINE_CLOCKS HSYNC_CLOCKS PORT_WIDTH RAW VBLANK_DOTS|none DMA_RESUMES DIVIDER FRAME_LINES
+    config LINE_CLOCKS HSYNC_CLOCKS PORT_WIDTH RAW VBLANK_LEAD DMA_RESUMES DIVIDER FRAME_LINES
     v ADDRESS WORD        set a VRAM word before the run (power-on contents)
     w PORT BYTE DT        after DT master clocks of CPU time, a byte write (8-bit port)
     r PORT DT             a byte read
@@ -41,12 +41,12 @@ def main(path: str) -> None:
     cfg = lines[0]
     assert cfg[0] == "config"
     line_clocks, hsync_clocks, port_width, raw = (int(x) for x in cfg[1:5])
-    vblank_dots = None if cfg[5] == "none" else int(cfg[5])
+    vblank_lead = int(cfg[5])
     dma_resumes, divider, frame_lines = bool(int(cfg[6])), int(cfg[7]), int(cfg[8])
     held = [0]
     vdc = Vdc(
         hold=lambda clocks: held.__setitem__(0, held[0] + clocks),
-        vblank_dots=vblank_dots,
+        vblank_lead=vblank_lead,
         dma_resumes=dma_resumes,
         line_clocks=line_clocks,
         hsync_clocks=hsync_clocks,

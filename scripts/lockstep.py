@@ -7,7 +7,7 @@
 
 Each case (seeded by its number, so the table is fixed) configures the chip as some board might
 (the PC Engine's line geometry and port, or other line lengths and sync widths, the 16-bit port,
-raw pixels, each vblank_dots and dma_resumes choice, the three dot clocks, 262 or 263 lines),
+raw pixels, each vblank_lead and dma_resumes choice, the three dot clocks, 262 or 263 lines),
 fills VRAM, sets up a display, and then makes a few hundred CPU accesses at random times over
 about three frames: register writes (scroll, raster compare, control, memory width), VRAM writes
 and reads through MAWR/VWR and MARR/VRR (slot waits and holds included), status reads, both DMAs.
@@ -42,7 +42,7 @@ def case(n: int) -> str:
     hsync = rng.choice([237, 237, 237, 200])
     width = 16 if n % 2 else 8
     raw = rng.choice([0, 1])
-    vblank = rng.choice(["-16", "-16", "-8", "none", "0", "12"])
+    vblank = rng.choice(["24", "24", "12", "0", "26", "8"])
     resumes = rng.choice([1, 1, 0])
     divider = rng.choice([4, 4, 3, 2])
     frame_lines = rng.choice([263, 263, 262])

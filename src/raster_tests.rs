@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use crate::chip::{Vdc, HSYNC_CLOCKS, LINE_CLOCKS};
 use crate::regs as r;
+use crate::sequencer::VBLANK_LEAD;
 
 const FIRST_DOT: usize = 24; // (HDS 2 + 1) * 8 dots after the sync ends
 const FIRST_LINE: i64 = 25; // the display period starts at frame line 25 (VSW $02, VDS $17)
@@ -153,8 +154,8 @@ fn standard_display(vdc: &mut Vdc, cr: i64, mclk: i64) {
     reg(vdc, r::CR, cr, mclk);
 }
 
-fn make(cr: i64, vblank_dots: Option<i64>) -> Raster {
-    let mut vdc = Vdc::new(None, vblank_dots, true);
+fn make(cr: i64, vblank_lead: i64) -> Raster {
+    let mut vdc = Vdc::new(None, vblank_lead, true);
     standard_display(&mut vdc, cr, 0);
     Raster::new(vdc, 4, 263)
 }
@@ -164,7 +165,7 @@ fn make(cr: i64, vblank_dots: Option<i64>) -> Raster {
 #[test]
 fn raster_compare_counts_from_40_at_the_first_display_line() {
     for offset in [0, 1, 10, 100] {
-        let mut raster = make(0x00C0 | 0x0004, Some(-16));
+        let mut raster = make(0x00C0 | 0x0004, VBLANK_LEAD);
         reg(&mut raster.vdc, r::RCR, 0x40 + offset, 0);
         raster.run_frames(1);
         raster.vdc.status = 0;
@@ -182,7 +183,7 @@ fn raster_compare_counts_from_40_at_the_first_display_line() {
 
 /// Clocks from the start of a line to the raster flag, for the line it is raised in.
 fn flag_at(hsr: i64, hdr: i64, divider: i64, cr: i64, rcr: i64) -> (i64, i64) {
-    let mut vdc = Vdc::new(None, Some(-16), true);
+    let mut vdc = Vdc::new(None, VBLANK_LEAD, true);
     standard_display(&mut vdc, cr, 0);
     reg(&mut vdc, r::HSR, hsr, 0);
     reg(&mut vdc, r::HDR, hdr, 0);
@@ -245,7 +246,7 @@ fn a_display_that_runs_past_the_next_step_or_never_starts_is_compared_by_that_st
 #[test]
 fn an_rcr_write_is_compared_only_if_it_lands_before_the_flags_place() {
     for (early, seen) in [(8, true), (-8, false)] {
-        let mut raster = make(0x00C4, Some(-16));
+        let mut raster = make(0x00C4, VBLANK_LEAD);
         reg(&mut raster.vdc, r::RCR, 0x3FF, 0);
         raster.run_to((263 + 60) * LINE_CLOCKS + DISPLAY_END - 15 * 4 - early);
         let now = raster.mclk;
@@ -262,7 +263,7 @@ fn a_read_between_the_raster_and_the_blanking_flag_takes_the_first_alone() {
     // Gradius (PC Engine Mini): RCR names the line on which the vertical blanking begins, and the
     // handler reads the status about 176 clocks after the raster flag. The read must leave the
     // blanking flag for a second interrupt.
-    let mut raster = make(0x00C8 | 0x0004, Some(-16));
+    let mut raster = make(0x00C8 | 0x0004, VBLANK_LEAD);
     reg(&mut raster.vdc, r::RCR, 0x40 + 0xE0, 0);
     raster.run_frames(1);
     raster.vdc.status = 0;
@@ -280,7 +281,7 @@ fn a_flag_is_never_lost_to_a_read_near_it() {
     // OBSERVED at every CPU phase on two detectors: a read returns the flag, or leaves it.
     let place = 24 * LINE_CLOCKS + 263 * LINE_CLOCKS + DISPLAY_END - 15 * 4;
     for offset in -3..4 {
-        let mut raster = make(0x00C4, Some(-16));
+        let mut raster = make(0x00C4, VBLANK_LEAD);
         reg(&mut raster.vdc, r::RCR, 0x40, 0);
         raster.run_to(place - 100);
         let now = raster.mclk;
@@ -301,7 +302,7 @@ fn a_flag_is_never_lost_to_a_read_near_it() {
 
 #[test]
 fn raster_146_interrupts_at_line_24_of_the_next_frame() {
-    let mut raster = make(0x00C0 | 0x0004, Some(-16));
+    let mut raster = make(0x00C0 | 0x0004, VBLANK_LEAD);
     reg(&mut raster.vdc, r::RCR, 0x146, 0);
     raster.run_frames(1);
     raster.vdc.status = 0;
@@ -313,6 +314,63 @@ fn raster_146_interrupts_at_line_24_of_the_next_frame() {
         absolute - 263 * 2 == 23 && (at - DISPLAY_END + 15 * 4).abs() <= 4,
         "absolute {absolute} at {at}"
     );
+}
+
+// -- the vertical blanking flag's place (adadbe0) ---------------------------------------------
+
+/// (line, clocks from the sync's fall) of the vertical blanking flag.
+fn vblank_at(hds: i64, divider: i64, vblank_lead: i64) -> (i64, i64) {
+    let mut vdc = Vdc::new(None, vblank_lead, true);
+    standard_display(&mut vdc, 0x00C8, 0);
+    reg(&mut vdc, r::HSR, hds << 8 | 2, 0);
+    let mut raster = Raster::new(vdc, divider, 263);
+    raster.run_frames(1);
+    raster.vdc.status = 0;
+    let when = raster.step_until(|vdc| vdc.status & r::VD != 0, None, 1);
+    raster.line_and_offset(when)
+}
+
+#[test]
+fn the_blanking_flag_rises_24_dots_before_the_display_start() {
+    // What it hangs from is OBSERVED on two detectors; the 24 is FITTED to Covell's photographs,
+    // which have HDS 0 at divider 4: 173 clocks after the sync falls (pcengine-python
+    // docs/raster-line.md).
+    for divider in [4, 3, 2] {
+        for hds in [0, 1, 2, 5, 11] {
+            let at = HSYNC_CLOCKS + ((hds + 1) * 8 - 24) * divider;
+            assert_eq!(
+                vblank_at(hds, divider, VBLANK_LEAD),
+                (25 + 0xDF + 1, at),
+                "hds {hds} divider {divider}"
+            );
+            if (hds, divider) == (0, 4) {
+                assert_eq!(at, 173);
+            }
+        }
+    }
+}
+
+#[test]
+fn vblank_lead_counts_dots_back_from_the_display_start() {
+    for lead in [0, 1, 26] {
+        assert_eq!(
+            vblank_at(2, 4, lead),
+            (249, HSYNC_CLOCKS + (24 - lead) * 4),
+            "lead {lead}"
+        );
+    }
+}
+
+#[test]
+fn a_display_that_never_starts_still_has_its_blanking_on_its_line() {
+    // A choice, as for the scroll: at the line step.
+    let mut raster = make(0x00C8 | 0x0004, VBLANK_LEAD);
+    raster.run_to((263 + 249) * LINE_CLOCKS - 300);
+    raster.vdc.status = 0;
+    let now = raster.mclk;
+    reg(&mut raster.vdc, r::HSR, 0x7F02, now);
+    let when = raster.step_until(|vdc| vdc.status & r::VD != 0, None, 1);
+    assert_eq!(when, (263 + 249) * LINE_CLOCKS + HSYNC_CLOCKS);
 }
 
 // -- test_pictures.py --------------------------------------------------------------------------
@@ -335,7 +393,7 @@ fn put_tile(vdc: &mut Vdc, tile: usize, rows: &[[u16; 8]; 8]) {
 }
 
 fn make_pictures(cr: i64) -> Raster {
-    let mut vdc = Vdc::new(None, Some(-16), true);
+    let mut vdc = Vdc::new(None, VBLANK_LEAD, true);
     for word in vdc.vram.iter_mut().take(32 * 32) {
         *word = BLANK_TILE;
     }
@@ -467,6 +525,29 @@ fn the_first_line_starts_at_byr_whether_its_scroll_comes_before_or_after_the_ste
 }
 
 #[test]
+fn the_display_starts_at_byr_at_every_hds() {
+    // From HDS 39 at 5 MHz the scroll's place is past the next line's sync. No known game sets
+    // it; the rule covers it (a review of 2026-12-23 found the first line one BYR late there).
+    for hds in [2, 5, 38, 39, 40, 41] {
+        let mut vdc = Vdc::new(None, VBLANK_LEAD, true);
+        standard_display(&mut vdc, 0x00C8, 0);
+        reg(&mut vdc, r::HSR, hds << 8 | 2, 0);
+        reg(&mut vdc, r::BYR, 0x55, 0);
+        let mut raster = Raster::new(vdc, 4, 263);
+        raster.run_frames(1);
+        // Each line's scroll is taken before its display start; the offset at the display start
+        // is the one that line is drawn with.
+        let mut drawn = Vec::new();
+        for n in 0..4i64 {
+            let line = 263 + FIRST_LINE + n;
+            raster.run_to(line * LINE_CLOCKS + HSYNC_CLOCKS + (hds + 1) * 8 * 4);
+            drawn.push(raster.vdc.bg_y_offset);
+        }
+        assert_eq!(drawn, vec![0x55, 0x56, 0x57, 0x58], "hds {hds}");
+    }
+}
+
+#[test]
 fn bxr_and_the_layer_bits_are_taken_with_the_scroll() {
     // OBSERVED: one place for BYR, BXR and CR's layer bits.
     for (early, changed) in [(4, 26), (-4, 27)] {
@@ -500,7 +581,7 @@ fn bxr_and_the_layer_bits_are_taken_with_the_scroll() {
 fn the_scrolls_place_follows_hds_in_dots() {
     for (hds, divider) in [(5, 4), (5, 3), (0x0B, 2)] {
         for (early, seen) in [(1, true), (-1, false)] {
-            let mut vdc = Vdc::new(None, Some(-16), true);
+            let mut vdc = Vdc::new(None, VBLANK_LEAD, true);
             standard_display(&mut vdc, 0x00C8, 0);
             reg(&mut vdc, r::HSR, (hds << 8) | 2, 0);
             let mut raster = Raster::new(vdc, divider, 263);
