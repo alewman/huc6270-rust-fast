@@ -94,6 +94,9 @@ impl Raster {
                 self.new_line(line_at);
             } else if let Some(vdc_at) = vdc_at.filter(|&v| v <= target) {
                 self.vdc.catch_up(vdc_at);
+                if self.vdc.next_event() == Some(vdc_at) {
+                    panic!("the VDC's next event did not move past {vdc_at}");
+                }
             } else {
                 break;
             }
@@ -115,13 +118,21 @@ impl Raster {
     /// `serve(vdc)` of the reference's test: while a word is pending, run the board to the
     /// pending word's commit (or the next line if that comes first), and return the clock then.
     fn serve(&mut self) -> i64 {
+        let start = self.mclk;
+        let limit = start + 8 * self.frame_lines * self.vdc.line_clocks;
         while self.vdc.bsy() {
             let next_event = self
                 .vdc
                 .next_event()
                 .expect("a pending word has a commit time");
             let target = self.next_line.min(next_event);
+            if target <= self.mclk {
+                panic!("the board's serve makes no progress at {}", self.mclk);
+            }
             self.run_to(target);
+            if self.mclk > limit {
+                panic!("the board's serve did not end a pending word");
+            }
         }
         self.mclk
     }
@@ -282,7 +293,20 @@ fn word_written(raster: &mut Raster, held: &mut Vec<i64>, at: i64) {
 fn let_go(raster: &mut Raster, held: &mut Vec<i64>, line: i64, at: i64) -> i64 {
     let zero = line_at(line);
     word_written(raster, held, zero + at);
+    let mut steps = 0;
     while raster.vdc.bsy() {
+        steps += 1;
+        if steps > 100_000 {
+            panic!("the word never reached the VRAM");
+        }
+        if let Some(t) = raster.vdc.next_event() {
+            if t <= raster.mclk {
+                panic!(
+                    "the VDC's next event is due at {t}, not run at {}",
+                    raster.mclk
+                );
+            }
+        }
         let next = raster.mclk + 1;
         raster.run_to(next);
     }
