@@ -385,6 +385,39 @@ impl Vdc {
         }
     }
 
+    /// For the blanking after the display width now running, or after the last one: the display
+    /// line that the next width will show (None if it shows none) and the time of that line's step.
+    ///
+    /// Whether this line's step has run is asked of the events, not of a clock: a display width
+    /// that lasts until the next step ends at that step's own time, and a word that waits for its
+    /// end asks before the step, one written at that time after it.
+    pub(crate) fn seq_line_to_come(&self) -> (Option<i64>, i64) {
+        let mut step = self.seq.origin + self.hsync_clocks;
+        if !self.seq.events.iter().any(|e| e.2 == Event::Step) {
+            // this line's has run
+            if self.seq.active_end <= step {
+                // and its display has not begun: it is the line to come
+                let line = if self.seq.display_line {
+                    Some(self.seq.display_count)
+                } else {
+                    None
+                };
+                return (line, step);
+            }
+            step += self.line_clocks; // the next line's, whose sync has not fallen
+        }
+        if self.seq.burst_mode {
+            return (None, step);
+        }
+        if self.seq.vphase == VPhase::Vdw && self.seq.lines_left > 0 {
+            return (Some(self.seq.display_count + 1), step);
+        }
+        if self.seq.vphase == VPhase::Vds && self.seq.lines_left <= 0 {
+            return (Some(0), step);
+        }
+        (None, step)
+    }
+
     // -- the display width ------------------------------------------------------------------------
 
     fn seq_display_start(&mut self, now: i64) {

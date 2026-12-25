@@ -91,9 +91,43 @@ FAULTS = [
     # item 8: the next event, which the board's horizon and wait skip use to park the CPU until a
     # raster interrupt, must not drop the raster event
     ("the next event forgets the sequence's raster", "sequencer.rs", "        self.events.first().map(|e| e.0)", "        self.events.iter().find(|e| e.2 != Event::Raster).map(|e| e.0)"),
+    ('sprite fetch: SM 1 takes 8 dots', 'chip.rs', 'pub const SPRITE_FETCH_DOTS: [i64; 4] = [4, 4, 8, 16];', 'pub const SPRITE_FETCH_DOTS: [i64; 4] = [4, 8, 8, 16];'),
+    ('sprite fetch: SM 2 takes 4 dots', 'chip.rs', 'pub const SPRITE_FETCH_DOTS: [i64; 4] = [4, 4, 8, 16];', 'pub const SPRITE_FETCH_DOTS: [i64; 4] = [4, 4, 4, 16];'),
+    ('sprite fetch: SM 3 takes 8 dots', 'chip.rs', 'pub const SPRITE_FETCH_DOTS: [i64; 4] = [4, 4, 8, 16];', 'pub const SPRITE_FETCH_DOTS: [i64; 4] = [4, 4, 8, 8];'),
+    ('sprite fetch: runs up to the display', 'chip.rs', 'let free = step + (self.regs.hds() + 1 - 2) * 8 * seq.divider;', 'let free = step + (self.regs.hds() + 1) * 8 * seq.divider;'),
+    ('sprite fetch: always sixteen patterns', 'chip.rs', 'start.max((start + entries.len() as i64 * width).min(free))', 'start.max((start + 16 * width).min(free))'),
+    ("sprite fetch: the sprite layer's bit not asked", 'chip.rs', 'if line.is_none() || self.regs.cr() & r::CR_SPRITES == 0 {', 'if line.is_none() {'),
+    ('sprite fetch: a word left over by the display stored at its end', 'chip.rs', '            mclk = seq.active_end;\n        }\n        if mclk < seq.active_end {', '            return seq.active_end;\n        }\n        if mclk < seq.active_end {'),
+    ('sprite fetch: the line shown, not the line to come', 'sequencer.rs', '            return (Some(self.seq.display_count + 1), step);', '            return (Some(self.seq.display_count), step);'),
+    ('sprite fetch: none before display line 0', 'sequencer.rs', '            return (Some(0), step);', '            return (None, step);'),
+    ('sprite fetch: one after the last display line', 'sequencer.rs', '        if self.seq.vphase == VPhase::Vdw && self.seq.lines_left > 0 {', '        if self.seq.vphase == VPhase::Vdw {'),
+    ('sprite fetch: burst mode fetches', 'sequencer.rs', '        if self.seq.burst_mode {\n            return (None, step);\n        }', '        if false {\n            return (None, step);\n        }'),
+    ("sprite fetch: the line's step not noticed", 'sequencer.rs', '            if self.seq.active_end <= step {', '            if false {'),
+    ('sprite fetch: the coming step taken a line early', 'sequencer.rs', "            step += self.line_clocks; // the next line's, whose sync has not fallen", "            // the next line's, whose sync has not fallen"),
+    ('sprite fetch: a step still to run counts as run', 'sequencer.rs', '        if !self.seq.events.iter().any(|e| e.2 == Event::Step) {', '        if true {'),
+    ("sprite fetch: a step at the display's own end counts as still to run", 'sequencer.rs', '            if self.seq.active_end <= step {', '            if self.seq.active_end < step {'),
+    ("sprite fetch: the blanking before line 0 counts line 1's sprites", 'sequencer.rs', '            return (Some(0), step);', '            return (Some(1), step);'),
+    ("sprite fetch: the sprite layer's bit as the line took it", 'chip.rs', '        if line.is_none() || self.regs.cr() & r::CR_SPRITES == 0 {', '        if line.is_none() || self.seq.cr_cache & r::CR_SPRITES == 0 {'),
+    ('sprite fetch: the access width as written, not as taken', 'chip.rs', 'let width = SPRITE_FETCH_DOTS[((self.mwr_cache >> 2) & 3) as usize] * seq.divider;', 'let width = SPRITE_FETCH_DOTS[((self.regs.mwr() >> 2) & 3) as usize] * seq.divider;'),
+    ("sprite fetch: over after eight patterns' time", 'chip.rs', 'if (start + SPRITE_LIMIT as i64 * width).min(free) <= mclk {', 'if (start + 8 * width).min(free) <= mclk {'),
+    ('sprite fetch: all 64 entries searched on a narrow display', 'chip.rs', 'let (entries, _) = self.scan_sprites(line.unwrap());', 'let (entries, _) = sprites::scan(&self.vram, VRAM_WORDS, &self.sat, line.unwrap(), self.mwr_cache, SPRITE_LIMIT, 64);'),
+    ('VWR is not held', 'chip.rs', 'pub const HELD_REGISTERS: [usize; 3] = [r::MAWR, r::MARR, r::VRW];', 'pub const HELD_REGISTERS: [usize; 3] = [r::MAWR, r::MARR, r::MARR];'),
+    ('MAWR is not held', 'chip.rs', 'pub const HELD_REGISTERS: [usize; 3] = [r::MAWR, r::MARR, r::VRW];', 'pub const HELD_REGISTERS: [usize; 3] = [r::MARR, r::MARR, r::VRW];'),
+    ('MARR is not held', 'chip.rs', 'pub const HELD_REGISTERS: [usize; 3] = [r::MAWR, r::MARR, r::VRW];', 'pub const HELD_REGISTERS: [usize; 3] = [r::MAWR, r::VRW, r::VRW];'),
+    ('only the high byte is held', 'chip.rs', '        if HELD_REGISTERS.contains(&register) {\n            if self.serve && self.bsy() {\n                // `data_access` would wait: the board serves it first (module notes); stop before', '        if msb && HELD_REGISTERS.contains(&register) {\n            if self.serve && self.bsy() {\n                // `data_access` would wait: the board serves it first (module notes); stop before'),
+    ('every register is held', 'chip.rs', '        if HELD_REGISTERS.contains(&register) {\n            if self.serve && self.bsy() {\n                // `data_access` would wait: the board serves it first (module notes); stop before', '        if r::valid_register(register as u8) {\n            if self.serve && self.bsy() {\n                // `data_access` would wait: the board serves it first (module notes); stop before'),
+    ('a word write is stored at the time it was asked for', 'chip.rs', '            mclk = self.data_access(mclk);\n        }\n        self.write(2, (value & 0xFF) as u8, mclk);', '            let _ = self.data_access(mclk);\n        }\n        self.write(2, (value & 0xFF) as u8, mclk);'),
+    ('the 16-bit port does not run the chip up to the write first', 'chip.rs', '        self.catch_up(mclk);\n        let register = self.regs.select as usize;\n        if HELD_REGISTERS.contains(&register) {\n            if self.serve && self.bsy() {\n                // `data_access` would wait: the board serves it first; neither byte is written', '        let register = self.regs.select as usize;\n        if HELD_REGISTERS.contains(&register) {\n            if self.serve && self.bsy() {\n                // `data_access` would wait: the board serves it first; neither byte is written'),
+    ('a data read waits for a pending write too', 'chip.rs', '        if self.pending_read.is_some() {\n            // The word the last MARR write or VRR read asked for is not in the buffer yet (it', '        if self.bsy() {\n            // The word the last MARR write or VRR read asked for is not in the buffer yet (it'),
+    ('a low byte of MAWR or MARR is stored before the stop (Rust only)', 'chip.rs', '        if HELD_REGISTERS.contains(&register) {\n            if self.serve && self.bsy() {\n                // `data_access` would wait: the board serves it first (module notes); stop before\n                // anything changes so the byte is stored only when the access is made again\n                self.serve_wanted = true;\n                return;\n            }', '        if HELD_REGISTERS.contains(&register) {\n            if self.serve && self.bsy() {\n                // fault: the low byte of MAWR or MARR is stored before the stop\n                if !msb && (register == r::MAWR || register == r::MARR) {\n                    self.regs.set_byte(register, value, msb);\n                }\n                self.serve_wanted = true;\n                return;\n            }'),
 ]
 
-EQUIVALENT: dict[str, str] = {}
+EQUIVALENT: dict[str, str] = {
+    "a low byte of MAWR or MARR is stored before the stop (Rust only)": (
+        "the byte is stored again when the board makes the access again, and nothing reads "
+        "MAWR or MARR while the CPU is held"
+    ),
+}
 
 
 def run_fault(index: int, fault: tuple[str, str, str, str], cases: int, timeout: int):

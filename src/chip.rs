@@ -19,13 +19,17 @@
 //! (status bit 6) is set until then; a second data access while one is pending holds the CPU
 //! (RDY) until the first commits. Mednafen instead charges a statistical 1-cycle penalty (C4).
 //!
+//! In the blanking before a display line the sprite pattern fetch takes the VRAM the same way
+//! (`Vdc.sprite_fetch_end`). What carries it: DOC for the slots taken from the CPU, OBSERVED on
+//! Mesen2 for the wait and its start. Beetle PCE has no such wait; no console has been asked.
+//!
 //! Rust (issue 0004, the board's wait): the reference's `serve` is a callable that runs the whole
 //! board from inside an access. Here it is a flag set by the board; an access that would wait with
 //! it set *stops* (`serve_wanted`, answering $FF), the board serves the chip and makes the decode
 //! again (sockets.rs, `VdcAccess`). An access stops before it changes anything the board can see:
-//! `read` before the buffer is taken; `write` before the word is queued (VWR) or, for MARR's high
-//! byte, after the byte is stored (stored again, the same byte, when the access is made again).
-//! The `hold` callable is an accumulator (`take_hold`).
+//! `read` before the buffer is taken; `write` before the register is told apart (MAWR, MARR or
+//! VWR, either byte: the byte is stored when the access is made again); `write16` before its low
+//! byte. The `hold` callable is an accumulator (`take_hold`).
 use serde::{Deserialize, Serialize};
 
 use crate::dma::DmaEngine;
@@ -88,6 +92,15 @@ fn default_port_width() -> u8 {
 /// (MWR D1-D0): mode 0 "CPU BAT CPU ??? CPU CG0 CPU CG1", modes 1 and 2 "BAT CPU CG0 CG1" over
 /// two dots each, mode 3 none for the CPU (four-dot accesses, BAT then CG).
 pub const CPU_SLOTS: [&[i64]; 4] = [&[0, 2, 4, 6], &[2], &[2], &[]];
+
+/// [mfr: MWR table (b)] dots of the horizontal blanking that one sprite pattern takes, by sprite
+/// access width (MWR D3-D2): four words of one dot; two of two dots (SM 1, half the planes); four of
+/// two dots; the same of four dots, over two character cycles.
+pub const SPRITE_FETCH_DOTS: [i64; 4] = [4, 4, 8, 16];
+
+/// The registers whose writes wait for a VRAM access still pending, either byte. OBSERVED on
+/// Mesen2, byte by byte (pcengine-python docs/sprite-fetch.md); Beetle PCE could not be asked there.
+pub const HELD_REGISTERS: [usize; 3] = [r::MAWR, r::MARR, r::VRW];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vdc {
@@ -359,28 +372,11 @@ impl Vdc {
     /// counts them: a reading of "number of sprites", provisional.
     pub(crate) fn fetch_sprites(&mut self, line: i64) {
         let regs = &self.regs;
-        let mwr = self.mwr_cache | (regs.mwr() & 0x80);
-        let sm = ((mwr >> 2) & 3) as usize;
-        let d = regs.hdw() + 1;
         let e = regs.hde() + (regs.value[r::HSR] & 0x1F) as i64 + regs.hds() + 3;
-        let searched = if d >= 32 {
-            64
-        } else if sm < 2 {
-            2 * d + 1
-        } else {
-            2 * d
-        };
-        let fetched = [2 * (e - 2), 2 * (e - 2), e - 2, py_floordiv(e - 2, 2)][sm];
+        let fetched = [2 * (e - 2), 2 * (e - 2), e - 2, py_floordiv(e - 2, 2)]
+            [((self.mwr_cache >> 2) & 3) as usize];
         let fetched = fetched.min(SPRITE_LIMIT as i64).max(0) as usize;
-        let (mut entries, mut overflow) = sprites::scan(
-            &self.vram,
-            VRAM_WORDS,
-            &self.sat,
-            line,
-            mwr,
-            SPRITE_LIMIT,
-            searched as usize,
-        );
+        let (mut entries, mut overflow) = self.scan_sprites(line);
         if entries.len() > fetched {
             entries.truncate(fetched);
             overflow = true;
@@ -389,6 +385,29 @@ impl Vdc {
         if overflow && self.regs.cr() & r::CR_OVERFLOW_IRQ != 0 {
             self.status |= r::OR;
         }
+    }
+
+    /// The patterns that `line` asks for, 16 at most, among the entries searched, and whether
+    /// there were more: before the blanking's length cuts them (`fetch_sprites`).
+    fn scan_sprites(&self, line: i64) -> (Vec<sprites::Entry>, bool) {
+        let mwr = self.mwr_cache | (self.regs.mwr() & 0x80);
+        let d = self.regs.hdw() + 1;
+        let searched = if d >= 32 {
+            64
+        } else if ((mwr >> 2) & 3) < 2 {
+            2 * d + 1
+        } else {
+            2 * d
+        };
+        sprites::scan(
+            &self.vram,
+            VRAM_WORDS,
+            &self.sat,
+            line,
+            mwr,
+            SPRITE_LIMIT,
+            searched as usize,
+        )
     }
 
     pub(crate) fn collision_hit(&mut self) {
@@ -581,18 +600,21 @@ impl Vdc {
         }
         let msb = port == 3;
         let register = self.regs.select as usize;
+        if HELD_REGISTERS.contains(&register) {
+            if self.serve && self.bsy() {
+                // `data_access` would wait: the board serves it first (module notes); stop before
+                // anything changes so the byte is stored only when the access is made again
+                self.serve_wanted = true;
+                return;
+            }
+            // while an access is pending, either byte holds the CPU until it commits
+            mclk = self.data_access(mclk);
+        }
         if register == r::VRW {
             if !msb {
                 self.regs.write_latch = value;
                 return;
             }
-            if self.serve && self.bsy() {
-                // `data_access` would wait: the board serves it first (module notes)
-                self.serve_wanted = true;
-                return;
-            }
-            // a second data access while one is pending holds the CPU until it commits
-            mclk = self.data_access(mclk);
             let address = self.regs.value[r::MAWR];
             self.pending_write = Some((
                 address,
@@ -609,12 +631,6 @@ impl Vdc {
         if register == r::BYR {
             self.byr_written = true; // either byte: the next line takes BYR + 1
         } else if msb && register == r::MARR {
-            if self.serve && self.bsy() {
-                // `data_access` would wait: the board serves it first (module notes)
-                self.serve_wanted = true;
-                return;
-            }
-            mclk = self.data_access(mclk);
             self.pending_read = Some(self.regs.value[r::MARR]);
             self.schedule_commit(mclk);
         } else if msb && register == r::LENR {
@@ -673,10 +689,10 @@ impl Vdc {
     /// the whole register. [doc: T15 "HuC6270": register select (W) at 400h, data at 404h; "0x12
     /// ... Setting this starts the DMA transfer"; VWR "writes the data to the address in 0x00
     /// then increases it"] U21 (HYPOTHESIS, pcfx-python decision 8): the word acts as the byte
-    /// pair LSB then MSB at the same time; the LSB of a pair never waits, so this is exact to the
-    /// pair. Rust: a stopped MSB (`serve_wanted`) makes the board repeat the whole word; the LSB
-    /// written again is the same byte, and no LSB that can be repeated has another effect.
-    pub fn write16(&mut self, port: u32, value: u16, mclk: i64) {
+    /// pair LSB then MSB at the same time; if the LSB waits, the MSB comes when it is let go.
+    /// Rust: a stopped low byte (`serve_wanted`) makes the board repeat the whole word at the
+    /// time it is let go.
+    pub fn write16(&mut self, port: u32, value: u16, mut mclk: i64) {
         assert!(
             self.port_width == 16,
             "write16 needs port_width=16 (the 8/16 pin wired for words)"
@@ -684,6 +700,16 @@ impl Vdc {
         if port & 2 == 0 {
             self.write(0, (value & 0xFF) as u8, mclk);
             return;
+        }
+        self.catch_up(mclk);
+        let register = self.regs.select as usize;
+        if HELD_REGISTERS.contains(&register) {
+            if self.serve && self.bsy() {
+                // `data_access` would wait: the board serves it first; neither byte is written
+                self.serve_wanted = true;
+                return;
+            }
+            mclk = self.data_access(mclk);
         }
         self.write(2, (value & 0xFF) as u8, mclk);
         self.write(3, (value >> 8) as u8, mclk);
@@ -753,29 +779,58 @@ impl Vdc {
         }
     }
 
-    /// Earliest time at or after `mclk` that the CPU owns a VRAM slot (U1, provisional).
-    pub fn slot_time(&self, mclk: i64) -> i64 {
+    /// Earliest time at or after `mclk` that the CPU owns a VRAM slot (U1, provisional): in the
+    /// display width one of the slots MWR's VM leaves it, in the blanking after it any time that
+    /// the next line's sprite fetch does not take.
+    pub fn slot_time(&self, mut mclk: i64) -> i64 {
         let seq = &self.seq;
-        if !(seq.active_display && (seq.active_start..seq.active_end).contains(&mclk)) {
+        if seq.active_display && seq.active_start <= mclk && mclk < seq.active_end {
+            let div = seq.divider;
+            // first dot boundary at or after mclk
+            let mut dot = -py_floordiv(-(mclk - seq.active_start), div);
+            let slots = CPU_SLOTS[(self.regs.mwr() & 3) as usize];
+            let mut when = seq.active_start + dot * div;
+            while !slots.is_empty() && when < seq.active_end {
+                if slots.contains(&dot.rem_euclid(8)) {
+                    return when;
+                }
+                dot += 1;
+                when = seq.active_start + dot * div;
+            }
+            mclk = seq.active_end;
+        }
+        if mclk < seq.active_end {
             return mclk;
         }
-        let div = seq.divider;
-        // first dot boundary at or after mclk
-        let mut dot = -py_floordiv(-(mclk - seq.active_start), div);
-        let slots = CPU_SLOTS[(self.regs.mwr() & 3) as usize];
-        if slots.is_empty() {
-            return seq.active_end;
+        mclk.max(self.sprite_fetch_end(mclk))
+    }
+
+    /// When the VRAM is the CPU's again in the blanking that `mclk` (at or after the last
+    /// display width's end) lies in: the end of the sprite pattern fetch for the line to come, or
+    /// that display width's end if there is none.
+    ///
+    /// - The fetch takes every dot, `SPRITE_FETCH_DOTS` a pattern [mfr: MWR table (b), sprite
+    ///   access width: a character cycle in the horizontal blanking is all SP0-SP3, no CPU].
+    /// - It leaves the last two characters before the display alone [mfr: 2.4.1 (6), e - 2], and
+    ///   runs up to them if the line asks for more than fits (OBSERVED on Mesen2, SM 2 and 3).
+    /// - It begins where the display width ends, and the CPU waits for it: OBSERVED on Mesen2
+    ///   alone (pcengine-python docs/sprite-fetch.md, a probe card). **Beetle PCE shows no wait
+    ///   that goes with the sprites**: the two detectors disagree, and no console has judged it.
+    /// - SB is read as the access comes (HYPOTHESIS: where the chip takes it is not known).
+    pub fn sprite_fetch_end(&self, mclk: i64) -> i64 {
+        let seq = &self.seq;
+        let start = seq.active_end;
+        let (line, step) = self.seq_line_to_come();
+        if line.is_none() || self.regs.cr() & r::CR_SPRITES == 0 {
+            return start;
         }
-        loop {
-            let when = seq.active_start + dot * div;
-            if when >= seq.active_end {
-                return seq.active_end;
-            }
-            if slots.contains(&dot.rem_euclid(8)) {
-                return when;
-            }
-            dot += 1;
+        let width = SPRITE_FETCH_DOTS[((self.mwr_cache >> 2) & 3) as usize] * seq.divider;
+        let free = step + (self.regs.hds() + 1 - 2) * 8 * seq.divider;
+        if (start + SPRITE_LIMIT as i64 * width).min(free) <= mclk {
+            return start; // past the longest fetch: no need to count
         }
+        let (entries, _) = self.scan_sprites(line.unwrap());
+        start.max((start + entries.len() as i64 * width).min(free))
     }
 
     // -- display ----------------------------------------------------------------------------------

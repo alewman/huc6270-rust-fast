@@ -16,6 +16,12 @@ and reads through MAWR/VWR and MARR/VRR (slot waits and holds included), status 
 each row's CRC and the IRQ line, the final VRAM, SAT and registers) must be equal. The PC Engine
 boards' own lockstep (pcengine-rust against pcengine-python) checks the chip again inside a whole
 machine.
+
+The cases changed for the sprite fetch (huc6270-python 49ea495): both MWR choice lists include
+0x0C (SM 3: the old cases never picked it), the initial CR has the sprite layer on, and every
+case begins with a burst of word writes in the blanking after line 50's display; the cases are
+not the 80 of before. `scripts/fetch_holds.py` counts the accesses held by the fetch at each SM
+for an 8-bit and a 16-bit port.
 """
 
 from __future__ import annotations
@@ -89,19 +95,42 @@ def case(n: int) -> str:
         access("w", 2, value & 0xFFFF, 0)
 
     hdw = {4: 0x1F, 3: 0x27, 2: 0x3F}[divider]
-    reg(HSR, (rng.randrange(1, 7) << 8) | 2)
-    reg(HDR, (rng.randrange(2, 6) << 8) | hdw)
+    hsr = (rng.randrange(1, 7) << 8) | 2
+    hdr = (rng.randrange(2, 6) << 8) | hdw
+    reg(HSR, hsr)
+    reg(HDR, hdr)
     reg(VPR, (rng.randrange(0x0F, 0x18) << 8) | 2)
     reg(VDW, rng.randrange(0xDF, 0xF0))
     reg(VCR, rng.randrange(3, 0x0D))
-    reg(MWR, rng.choice([0x00, 0x10, 0x50, 0x0A, 0x04, 0x03, 0x83, 0x01]))
-    reg(CR, rng.choice([0xC0, 0xC8, 0xCC, 0xCF, 0x4F, 0x8F, 0x08, 0x00]) | rng.choice([0, 0x800]))
+    reg(MWR, rng.choice([0x00, 0x10, 0x50, 0x0A, 0x04, 0x03, 0x83, 0x01, 0x0C]))
+    reg(CR, rng.choice([0xC0, 0xC8, 0xCC, 0xCF, 0x4F, 0x8F]) | rng.choice([0, 0x800]))
     reg(RCR, rng.randrange(0x40, 0x150))
     reg(BXR, rng.randrange(0, 0x400))
     reg(BYR, rng.randrange(0, 0x200))
     reg(DCR, rng.choice([0x00, 0x01, 0x02, 0x03, 0x13, 0x0E, 0x10]))
     reg(SATB, 0x7F00)
-    total = 0
+    # A burst of writes that starts in the blanking after line 50's display (frame 1, once the
+    # first vertical blanking has taken MWR): display end = step + (HDS + 1 + HDW + 1)
+    # characters. The first word is taken at once and commits at the fetch's end; the next waits.
+    hds = (hsr >> 8) & 0x7F
+    hdw_bits = hdr & 0x7F
+    display_end = min(hsync + (hds + hdw_bits + 2) * 8 * divider, line_clocks + hsync)
+    total = (frame_lines + 50) * line_clocks + display_end
+    out.append(f"run {total}")
+    if width == 16:
+        out.append(f"W 0 {MAWR} 0")
+        out.append(f"W 2 {0x7000} 0")
+        out.append(f"W 0 {VRW} 0")
+        out.append(f"W 2 {0x1234} 0")
+        out.append(f"W 2 {0x5678} 0")
+    else:
+        out.append(f"w 0 {MAWR} 0")
+        out.append(f"w 2 {0x00} 0")
+        out.append(f"w 3 {0x70} 0")
+        out.append(f"w 0 {VRW} 0")
+        out.append(f"w 2 {0x34} 0")
+        out.append(f"w 3 {0x12} 0")
+        out.append(f"w 2 {0x78} 0")
     limit = 3 * frame_lines * line_clocks
     while total < limit:
         dt = rng.choice([0, 3, 12, 50, 200, 800, 3000, 9000])
@@ -130,7 +159,7 @@ def case(n: int) -> str:
         elif pick < 0.82:
             reg(CR, rng.choice([0xC0, 0xC8, 0xCC, 0xCF, 0x4F, 0x8F, 0x00]) | rng.choice([0, 0x800, 0x1000, 0x1800]), dt)
         elif pick < 0.86:
-            reg(MWR, rng.choice([0x00, 0x10, 0x50, 0x0A, 0x04, 0x03, 0x83]), dt)
+            reg(MWR, rng.choice([0x00, 0x10, 0x50, 0x0A, 0x04, 0x03, 0x83, 0x0C]), dt)
         elif pick < 0.88:
             reg(rng.choice([HSR, HDR]), rng.getrandbits(15) & 0x3F3F | 0x0102, dt)
         elif pick < 0.89 and line_clocks != 1365:
