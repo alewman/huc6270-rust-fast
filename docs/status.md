@@ -6,6 +6,40 @@ the speed fork of huc6270-rust: every count here is agreement with huc6270-pytho
 reference that huc6270-rust transcribes (execution fidelity). Nothing here ran on a real
 console, and none of it is evidence about the real chip.
 
+## 2026-12-25: the CPU waits while the next line's sprites are fetched (branch `carry-pce-sprite`, gate at `6524bf7`)
+
+The same carry as huc6270-rust (`a420711`), transcribed from huc6270-python `49ea495`
+(pcengine-python `docs/sprite-fetch.md`), with the fork's `chip.rs` kept (`earlier`, `holding`,
+`next_event`, `catch_up`, `render_line`/`row_into`, `drawn_row`) and the parent's
+`sequencer.rs` and tests taken as they are. No new shortcut: the scan in `sprite_fetch_end`
+runs only when a word is written or read in the window. What the rule rests on: DOC for the
+slots (Hudson's manual, MWR table (b), 2.4.1 (6)); OBSERVED on Mesen2 for the wait and its
+start; Beetle PCE has no such wait; HYPOTHESIS for SB read at the access; no console has judged
+it. Gate `scripts/ladder.sh --faults`, run on 2026-12-25 with `JOBS=8`:
+
+| Step | Result |
+| --- | --- |
+| fmt, clippy `-D warnings` (stable) | clean |
+| `cargo test --release` | **47 pass**: 46 unit tests (the 23 before and the 23 tests `49ea495` added, `src/sprite_fetch_tests.rs`, 55 with their parameters) and the README's example |
+| Lockstep, `scripts/lockstep.py --cases 80` | **80 of 80 cases identical** to `49ea495` (fresh reference traces; the cases are not the 80 of before: SM 3 in both MWR lists, the sprite layer on at start, a blanking write burst after line 50's display) |
+| Seeded faults, `scripts/seeded_faults.py` | **90 of 90 caught and 1 equivalent (not counted)**: huc6270-rust's 88 (the 59 before, the 28 of `49ea495`, and the Rust-only low byte before the stop, equivalent) and the fork's three |
+
+**The hold counts** are the parent's (`scripts/fetch_holds.py` on the same 80 cases): SM 0, 1,
+2, 3 give 312, 35, 57, 147 accesses on the 8-bit port and 298, 48, 32, 118 on the 16-bit port;
+none is zero. **The fork's test harness** bounds its board-serve and wait loops: the fork's own
+fault "the later of two events" makes `next_event` return the last of its candidates and
+`catch_up` leave a due event lying, so an unbounded wait would spin forever; with the bound
+that fault is caught by `cargo test` (as it was before the sprite tests). No expected number
+changed. **No speed claim**: no change was aimed at speed, no profile was taken and `scripts/ab.sh`
+was not run; if the scan's cost matters it is a change of its own with its own A/B.
+
+**Saved state.** No field is new; the state shape is unchanged. `scripts/fetch_reference.sh`
+pins `49ea495`; `scripts/lockstep.py`, `scripts/seeded_faults.py` and `scripts/fetch_holds.py`
+as in the parent. Nothing here ran on a real console.
+
+**Branches.** `main` is `47fd9c8`; `carry-pce-sprite` is this carry (code `0f618bf`, the test
+guard `6524bf7`, documents after it). Nothing pushed.
+
 ## 2026-12-24: the blanking flag hangs from the display start (branch `carry-pce-line`, gate at `391f805`)
 
 The same carry as huc6270-rust (`9cf60cc`), transcribed from huc6270-python `adadbe0`

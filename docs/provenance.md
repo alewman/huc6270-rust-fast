@@ -35,3 +35,16 @@ the display start, `vblank_lead` = 24 dots before it (`VBLANK_LEAD`), moving wit
 first display line's scroll is an early latch when its place falls before the line step.
 `src/raster_tests.rs` transcribes the four tests `adadbe0` added. `scripts/fetch_reference.sh`
 pins `adadbe0`; `vram_words` is still not carried.
+
+## Note of 2026-12-25 (the CPU waits while sprites are fetched)
+
+`src/chip.rs` and `src/sequencer.rs` carry huc6270-rust `a420711` (huc6270-python `49ea495`,
+pcengine-python `docs/sprite-fetch.md`), the fork's `chip.rs` own code kept (`earlier`,
+`holding`, `next_event`, `catch_up`, `render_line`/`row_into`, `drawn_row`). The rule's
+evidence is the parent's: DOC for the slots (Hudson's manual, MWR table (b), 2.4.1 (6));
+OBSERVED on Mesen2 for the wait and its start; Beetle PCE has no such wait; HYPOTHESIS for SB
+read at the access; no console has judged it. `src/sprite_fetch_tests.rs` transcribes
+`tests/test_sprite_fetch.py` (23 test functions, 55 with their parameters) with a bound on the
+harness's serve and wait loops so a faulty `next_event` cannot spin. `scripts/fetch_reference.sh`
+pins `49ea495`; `scripts/lockstep.py` generates changed cases and `scripts/fetch_holds.py`
+counts the accesses held at each SM and port. `vram_words` is still not carried.
